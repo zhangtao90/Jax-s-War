@@ -1,0 +1,13 @@
+/.godot/
+/.toolchain/
+/builds/
+/android/build/
+/android/.build_version
+__pycache__/
+*.jks
+*.keystore
+*.p12
+.env
+.env.*
+!.env.example
+local.properties

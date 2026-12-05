@@ -1,0 +1,20 @@
+{
+  "repository": "https://github.com/zhangtao90/Jax-s-War",
+  "version": "1.0.0",
+  "engine": "Godot 4.6.3",
+  "godot_cpp": {
+    "url": "https://github.com/godotengine/godot-cpp.git",
+    "tag": "10.0.0-stable",
+    "commit": "507ed9d840c01a3c5b2a39af8bb4000bfac30bf5"
+  },
+  "openxr_sdk": {
+    "url": "https://github.com/KhronosGroup/OpenXR-SDK.git",
+    "tag": "release-1.1.63",
+    "commit": "f2448a8797c85814aa892efc1ab8707900fbcc78"
+  },
+  "scons": "4.11.1",
+  "android_ndk": "29.0.14206865",
+  "android_build_tools": "36.1.0",
+  "android_compile_sdk": 36,
+  "java": 17
+}

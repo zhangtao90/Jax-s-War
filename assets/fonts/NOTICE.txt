@@ -1,0 +1,8 @@
+Droid Sans Fallback
+Copyright (c) 2006, 2007, 2008, 2009, 2010 Google Corp.
+Droid is a trademark of Google Corp.
+
+Distributed under the Apache License, Version 2.0; see LICENSE.txt.
+Source: https://android.googlesource.com/platform/frameworks/base/
+Packaged from Debian fonts-droid-fallback as DroidSansFallbackFull.ttf.
+The font has not been modified; only its filename is swan_chinese.ttf.

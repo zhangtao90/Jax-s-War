@@ -1,0 +1,8 @@
+[configuration]
+entry_symbol = "swan_mesh_init"
+compatibility_minimum = "4.6"
+reloadable = false
+
+[libraries]
+linux.x86_64 = "res://addons/swan_mesh/bin/libswan_mesh.linux.x86_64.so"
+android.arm64 = "res://addons/swan_mesh/bin/libswan_mesh.android.arm64.so"

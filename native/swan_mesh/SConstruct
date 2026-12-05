@@ -1,0 +1,12 @@
+import os
+
+env = SConscript("godot-cpp/SConstruct")
+env.Append(CPPPATH=[os.environ["SWAN_OPENXR_INCLUDE"]])
+env.Append(CXXFLAGS=["-std=c++17"])
+if env["platform"] == "android":
+    env.Append(LINKFLAGS=["-Wl,-z,max-page-size=16384"])
+library = env.SharedLibrary(
+    "out/" + env["platform"] + "/swan_mesh",
+    env.SharedObject("out/" + env["platform"] + "/swan_mesh", "swan_mesh.cpp"),
+)
+Default(library)

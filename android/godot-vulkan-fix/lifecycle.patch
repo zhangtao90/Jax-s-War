@@ -1,0 +1,312 @@
+diff --git a/platform/android/java/lib/src/main/java/org/godotengine/godot/GodotVulkanRenderView.java b/platform/android/java/lib/src/main/java/org/godotengine/godot/GodotVulkanRenderView.java
+index 42bf63692e..904c08037e 100644
+--- a/platform/android/java/lib/src/main/java/org/godotengine/godot/GodotVulkanRenderView.java
++++ b/platform/android/java/lib/src/main/java/org/godotengine/godot/GodotVulkanRenderView.java
+@@ -39,6 +39,7 @@ import android.content.res.AssetManager;
+ import android.graphics.Bitmap;
+ import android.graphics.BitmapFactory;
+ import android.graphics.PixelFormat;
++import android.os.PowerManager;
+ import android.text.TextUtils;
+ import android.util.SparseArray;
+ import android.view.KeyEvent;
+@@ -107,6 +108,10 @@ class GodotVulkanRenderView extends VkSurfaceView implements GodotRenderView {
+ 
+ 	@Override
+ 	public void onActivityResumed() {
++		PowerManager powerManager = getContext().getSystemService(PowerManager.class);
++		if (powerManager != null && !powerManager.isInteractive()) {
++			return;
++		}
+ 		queueOnVkThread(() -> {
+ 			// Resume the renderer
+ 			mRenderer.onVkResume();
+diff --git a/platform/android/java/lib/src/main/java/org/godotengine/godot/vulkan/VkRenderer.kt b/platform/android/java/lib/src/main/java/org/godotengine/godot/vulkan/VkRenderer.kt
+index a93a7dbe09..1cb444af57 100644
+--- a/platform/android/java/lib/src/main/java/org/godotengine/godot/vulkan/VkRenderer.kt
++++ b/platform/android/java/lib/src/main/java/org/godotengine/godot/vulkan/VkRenderer.kt
+@@ -57,6 +57,22 @@ internal class VkRenderer {
+ 
+ 	private val pluginRegistry: GodotPluginRegistry = GodotPluginRegistry.getPluginRegistry()
+ 
++	internal var initialized = false
++		private set
++	private var rendererResumed = false
++
++	internal fun initialize(): Boolean {
++		if (!initialized) {
++			// Check the app is resumed to initialize the renderer.
++			if (rendererResumed) {
++				Log.v(TAG, "Initializing renderer...")
++				initialized = true
++			}
++		}
++
++		return initialized
++	}
++
+ 	/**
+ 	 * Called when the surface is created and signals the beginning of rendering.
+ 	 */
+@@ -93,6 +109,8 @@ internal class VkRenderer {
+ 	 * Called when the rendering thread is resumed.
+ 	 */
+ 	fun onVkResume() {
++		Log.v(TAG, "Renderer resumed")
++		rendererResumed = true
+ 		GodotLib.onRendererResumed()
+ 	}
+ 
+@@ -100,6 +118,8 @@ internal class VkRenderer {
+ 	 * Called when the rendering thread is paused.
+ 	 */
+ 	fun onVkPause() {
++		Log.v(TAG, "Renderer paused")
++		rendererResumed = false
+ 		GodotLib.onRendererPaused()
+ 	}
+ 
+@@ -107,7 +127,7 @@ internal class VkRenderer {
+ 	 * Invoked when the render thread is in the process of shutting down.
+ 	 */
+ 	fun onRenderThreadExiting() {
+-		Log.d(TAG, "Destroying Godot Engine")
++		Log.v(TAG, "Destroying Godot Engine")
+ 		GodotLib.ondestroy()
+ 	}
+ }
+diff --git a/platform/android/java/lib/src/main/java/org/godotengine/godot/vulkan/VkSurfaceView.kt b/platform/android/java/lib/src/main/java/org/godotengine/godot/vulkan/VkSurfaceView.kt
+index c711fc519f..36e4b723d3 100644
+--- a/platform/android/java/lib/src/main/java/org/godotengine/godot/vulkan/VkSurfaceView.kt
++++ b/platform/android/java/lib/src/main/java/org/godotengine/godot/vulkan/VkSurfaceView.kt
+@@ -32,6 +32,7 @@
+ package org.godotengine.godot.vulkan
+ 
+ import android.content.Context
++import android.util.Log
+ import android.view.SurfaceHolder
+ import android.view.SurfaceView
+ 
+@@ -51,6 +52,8 @@ import android.view.SurfaceView
+  */
+ open internal class VkSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
+ 	companion object {
++		private val TAG = VkSurfaceView::class.java.simpleName
++
+ 		fun checkState(expression: Boolean, errorMessage: Any) {
+ 			check(expression) { errorMessage.toString() }
+ 		}
+@@ -129,14 +132,17 @@ open internal class VkSurfaceView(context: Context) : SurfaceView(context), Surf
+ 	}
+ 
+ 	override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
++		Log.v(TAG, "On surface changed [$format]: $width x $height")
+ 		vkThread.onSurfaceChanged(width, height)
+ 	}
+ 
+ 	override fun surfaceDestroyed(holder: SurfaceHolder) {
++		Log.v(TAG, "On surface destroyed")
+ 		vkThread.onSurfaceDestroyed()
+ 	}
+ 
+ 	override fun surfaceCreated(holder: SurfaceHolder) {
++		Log.v(TAG, "On surface created")
+ 		vkThread.onSurfaceCreated()
+ 	}
+ }
+diff --git a/platform/android/java/lib/src/main/java/org/godotengine/godot/vulkan/VkThread.kt b/platform/android/java/lib/src/main/java/org/godotengine/godot/vulkan/VkThread.kt
+index e5e3b89b59..ccc1aa4417 100644
+--- a/platform/android/java/lib/src/main/java/org/godotengine/godot/vulkan/VkThread.kt
++++ b/platform/android/java/lib/src/main/java/org/godotengine/godot/vulkan/VkThread.kt
+@@ -59,8 +59,6 @@ internal class VkThread(private val vkSurfaceView: VkSurfaceView, private val vk
+ 
+ 	private var shouldExit = false
+ 	private var exited = false
+-	private var rendererInitialized = false
+-	private var rendererResumed = false
+ 	private var resumed = false
+ 	private var surfaceChanged = false
+ 	private var hasSurface = false
+@@ -202,7 +200,7 @@ internal class VkThread(private val vkSurfaceView: VkSurfaceView, private val vk
+ 							return
+ 						}
+ 
+-						// Check for events and execute them outside of the loop if found to avoid
++						// Check for events and execute them outside the loop if found to avoid
+ 						// blocking the thread lifecycle by holding onto the lock.
+ 						if (eventQueue.isNotEmpty()) {
+ 							event = eventQueue.removeAt(0)
+@@ -210,28 +208,21 @@ internal class VkThread(private val vkSurfaceView: VkSurfaceView, private val vk
+ 						}
+ 
+ 						if (readyToDraw) {
+-							if (!rendererResumed) {
+-								rendererResumed = true
+-								vkRenderer.onVkResume()
+-
+-								if (!rendererInitialized) {
+-									rendererInitialized = true
++							if (!vkRenderer.initialized) {
++								if (vkRenderer.initialize()) {
+ 									vkRenderer.onVkSurfaceCreated(vkSurfaceView.holder.surface)
+ 								}
+ 							}
+ 
+-							if (surfaceChanged) {
+-								vkRenderer.onVkSurfaceChanged(vkSurfaceView.holder.surface, width, height)
+-								surfaceChanged = false
+-							}
++							if (vkRenderer.initialized) {
++								if (surfaceChanged) {
++									vkRenderer.onVkSurfaceChanged(vkSurfaceView.holder.surface, width, height)
++									surfaceChanged = false
++								}
+ 
+-							// Break out of the loop so drawing can occur without holding onto the lock.
+-							break
+-						} else if (rendererResumed) {
+-							// If we aren't ready to draw but are resumed, that means we either lost a surface
+-							// or the app was paused.
+-							rendererResumed = false
+-							vkRenderer.onVkPause()
++								// Break out of the loop so drawing can occur without holding onto the lock.
++								break
++							}
+ 						}
+ 						// We only reach this state if we are not ready to draw and have no queued events, so
+ 						// we wait.
+diff --git a/platform/android/java_godot_lib_jni.cpp b/platform/android/java_godot_lib_jni.cpp
+index 41f963849a..78b3ed00fd 100644
+--- a/platform/android/java_godot_lib_jni.cpp
++++ b/platform/android/java_godot_lib_jni.cpp
+@@ -231,8 +231,11 @@ JNIEXPORT void JNICALL Java_org_godotengine_godot_GodotLib_resize(JNIEnv *env, j
+ 				ANativeWindow *native_window = ANativeWindow_fromSurface(env, p_surface);
+ 				os_android->set_native_window(native_window);
+ 			}
+-			DisplayServerAndroid::get_singleton()->reset_window();
+-			DisplayServerAndroid::get_singleton()->notify_surface_changed(p_width, p_height);
++
++			DisplayServerAndroid *dsa = DisplayServerAndroid::get_singleton();
++			ERR_FAIL_NULL(dsa);
++			dsa->reset_window();
++			dsa->notify_surface_changed(p_width, p_height);
+ 		}
+ 	}
+ }
+@@ -273,8 +276,14 @@ JNIEXPORT jboolean JNICALL Java_org_godotengine_godot_GodotLib_step(JNIEnv *env,
+ 
+ 	if (step.get() == STEP_SETUP) {
+ 		// Since Godot is initialized on the UI thread, main_thread_id was set to that thread's id,
+-		// but for Godot purposes, the main thread is the one running the game loop
+-		Main::setup2(false); // The logo is shown in the next frame otherwise we run into rendering issues
++		// but for Godot purposes, the main thread is the one running the game loop.
++		// The logo is shown in the next frame otherwise we run into rendering issues.
++		if (Main::setup2(false) != OK) {
++			ERR_PRINT("Unable to complete engine setup!");
++			OS::get_singleton()->alert("Unable to complete engine setup!");
++			_terminate(env, false);
++			return false;
++		}
+ 		input_handler = new AndroidInputHandler();
+ 		step.increment();
+ 		return true;
+@@ -301,7 +310,10 @@ JNIEXPORT jboolean JNICALL Java_org_godotengine_godot_GodotLib_step(JNIEnv *env,
+ 
+ 	if (step.get() == STEP_STARTED) {
+ 		if (Main::start() != EXIT_SUCCESS) {
+-			return true; // should exit instead and print the error
++			ERR_PRINT("Unable to start engine!");
++			OS::get_singleton()->alert("Unable to start engine!");
++			_terminate(env, false);
++			return false;
+ 		}
+ 
+ 		godot_java->on_godot_setup_completed(env);
+@@ -310,10 +322,13 @@ JNIEXPORT jboolean JNICALL Java_org_godotengine_godot_GodotLib_step(JNIEnv *env,
+ 		step.increment();
+ 	}
+ 
+-	DisplayServerAndroid::get_singleton()->process_accelerometer(accelerometer);
+-	DisplayServerAndroid::get_singleton()->process_gravity(gravity);
+-	DisplayServerAndroid::get_singleton()->process_magnetometer(magnetometer);
+-	DisplayServerAndroid::get_singleton()->process_gyroscope(gyroscope);
++	DisplayServerAndroid *dsa = DisplayServerAndroid::get_singleton();
++	if (dsa) {
++		dsa->process_accelerometer(accelerometer);
++		dsa->process_gravity(gravity);
++		dsa->process_magnetometer(magnetometer);
++		dsa->process_gyroscope(gyroscope);
++	}
+ 
+ 	bool should_swap_buffers = false;
+ 	if (os_android->main_loop_iterate(&should_swap_buffers)) {
+diff --git a/platform/android/os_android.cpp b/platform/android/os_android.cpp
+index a9a30a6e93..fd0432fa88 100644
+--- a/platform/android/os_android.cpp
++++ b/platform/android/os_android.cpp
+@@ -372,14 +372,17 @@ bool OS_Android::main_loop_iterate(bool *r_should_swap_buffers) {
+ 	if (!main_loop) {
+ 		return false;
+ 	}
+-	DisplayServerAndroid::get_singleton()->reset_swap_buffers_flag();
+-	DisplayServerAndroid::get_singleton()->process_events();
++	DisplayServerAndroid *dsa = DisplayServerAndroid::get_singleton();
++	ERR_FAIL_NULL_V(dsa, true);
++	dsa->reset_swap_buffers_flag();
++	dsa->process_events();
++
+ 	uint64_t current_frames_drawn = Engine::get_singleton()->get_frames_drawn();
+ 	bool exit = Main::iteration();
+ 
+ 	if (r_should_swap_buffers) {
+ 		*r_should_swap_buffers = !is_in_low_processor_usage_mode() ||
+-				DisplayServerAndroid::get_singleton()->should_swap_buffers() ||
++				dsa->should_swap_buffers() ||
+ 				RenderingServer::get_singleton()->has_changed() ||
+ 				current_frames_drawn != Engine::get_singleton()->get_frames_drawn();
+ 	}
+@@ -415,7 +418,10 @@ void OS_Android::_on_main_screen_changed(const String &p_screen_name) {
+ #endif
+ 
+ void OS_Android::main_loop_focusout() {
+-	DisplayServerAndroid::get_singleton()->send_window_event(DisplayServer::WINDOW_EVENT_FOCUS_OUT);
++	DisplayServerAndroid *dsa = DisplayServerAndroid::get_singleton();
++	if (dsa) {
++		dsa->send_window_event(DisplayServer::WINDOW_EVENT_FOCUS_OUT);
++	}
+ 	if (OS::get_singleton()->get_main_loop()) {
+ 		OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_APPLICATION_FOCUS_OUT);
+ 	}
+@@ -423,7 +429,10 @@ void OS_Android::main_loop_focusout() {
+ }
+ 
+ void OS_Android::main_loop_focusin() {
+-	DisplayServerAndroid::get_singleton()->send_window_event(DisplayServer::WINDOW_EVENT_FOCUS_IN);
++	DisplayServerAndroid *dsa = DisplayServerAndroid::get_singleton();
++	if (dsa) {
++		dsa->send_window_event(DisplayServer::WINDOW_EVENT_FOCUS_IN);
++	}
+ 	if (OS::get_singleton()->get_main_loop()) {
+ 		OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_APPLICATION_FOCUS_IN);
+ 	}
+diff --git a/platform/android/rendering_context_driver_vulkan_android.cpp b/platform/android/rendering_context_driver_vulkan_android.cpp
+index 51fb1ca18f..5c2bab7c1d 100644
+--- a/platform/android/rendering_context_driver_vulkan_android.cpp
++++ b/platform/android/rendering_context_driver_vulkan_android.cpp
+@@ -32,6 +32,7 @@
+ 
+ #ifdef VULKAN_ENABLED
+ 
++#include "core/variant/variant.h"
+ #include "drivers/vulkan/godot_vulkan.h"
+ 
+ const char *RenderingContextDriverVulkanAndroid::_get_platform_surface_extension() const {
+@@ -47,7 +48,7 @@ RenderingContextDriver::SurfaceID RenderingContextDriverVulkanAndroid::surface_c
+ 
+ 	VkSurfaceKHR vk_surface = VK_NULL_HANDLE;
+ 	VkResult err = vkCreateAndroidSurfaceKHR(instance_get(), &create_info, get_allocation_callbacks(VK_OBJECT_TYPE_SURFACE_KHR), &vk_surface);
+-	ERR_FAIL_COND_V(err != VK_SUCCESS, SurfaceID());
++	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, SurfaceID(), vformat("Couldn't create Android Surface (VkResult error %d).", err));
+ 
+ 	Surface *surface = memnew(Surface);
+ 	surface->vk_surface = vk_surface;
