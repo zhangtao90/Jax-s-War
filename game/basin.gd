@@ -238,7 +238,7 @@ func _ring_pt(index: int, extent: float) -> Vector2:
 	return Vector2(-t,-extent)
 
 func build_distance() -> void:
-	# A low exterior apron fades into VST outside the opaque playable tile.
+	# A continuous exterior apron joins the playable tile to the desert horizon.
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rings := [WORLD_HALF, 34.0, 49.0, 72.0, 112.0, 190.0]
@@ -250,7 +250,6 @@ func build_distance() -> void:
 			var height := lerpf(height_at(inner.x,inner.y),-1.35+1.25*broad.get_noise_2d(at.x*.55,at.y*.55),fade)
 			surface.set_uv(at*.40)
 			var tint := floor_color(inner.x,height,inner.y).lerp(Color("#bba48c"),fade*.94)
-			tint.a = preload("res://game/biome_horizon.gd").opacity(at)
 			surface.set_color(tint)
 			surface.add_vertex(Vector3(at.x,height,at.y))
 	for row in rings.size()-1:
@@ -260,7 +259,7 @@ func build_distance() -> void:
 			for index: int in [a,b,a+200,b,b+200,a+200]:
 				surface.add_index(index)
 	surface.generate_normals()
-	var material := preload("res://game/biome_horizon.gd").faded_material(washes)
+	var material := preload("res://game/biome_horizon.gd").terrain_material(washes)
 	var node := install_mesh("HazeApron",surface.commit(),material)
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 

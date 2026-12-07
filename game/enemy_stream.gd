@@ -11,6 +11,7 @@ const GUARDS_PER_GROUP := 5
 class Slot:
 	var id: int
 	var heavy: bool
+	var extraction_guard := false
 	var route: PackedVector3Array
 	var brain: GuardBrain
 	var standing: Node3D
@@ -27,13 +28,16 @@ var active_ids: Array[int] = []
 var next_refresh := 0.0
 var enabled := true
 
-func _init(owner_game: Node3D, routes: Array[PackedVector3Array]) -> void:
+func _init(owner_game: Node3D, routes: Array[PackedVector3Array], extra: Array[PackedVector3Array] = []) -> void:
 	game = owner_game
-	for i in routes.size():
+	var all_routes: Array[PackedVector3Array] = routes.duplicate()
+	all_routes.append_array(extra)
+	for i in all_routes.size():
 		var slot := Slot.new()
 		slot.id = i
-		slot.heavy = i % GUARDS_PER_GROUP == GUARDS_PER_GROUP-1
-		slot.route = routes[i]
+		slot.extraction_guard = i>=routes.size()
+		slot.heavy = slot.extraction_guard or i % GUARDS_PER_GROUP == GUARDS_PER_GROUP-1
+		slot.route = all_routes[i]
 		slot.standing = StaticMesh.standing(OutpostActor.HEAVY_PATROL if slot.heavy else OutpostActor.PATROL)
 		slot.standing.name = "DormantGuard%d" % i
 		slot.standing.position = slot.route[0]
@@ -74,8 +78,8 @@ func activate(requested: Array) -> void:
 		if id in desired:
 			continue
 		var actor := slots[id].brain.body
-		game.audio.suspend_actor(actor)
 		if actor.alive():
+			game.audio.suspend_actor(actor)
 			slots[id].standing.transform = actor.transform
 			game.remove_child(actor)
 			slots[id].standing.show()
@@ -97,6 +101,7 @@ func activate(requested: Array) -> void:
 			actor.name = ("HeavyGuard%d" if slot.heavy else "Guard%d") % id
 			slot.brain = GuardBrain.new(actor,game.arena,slot.route,-(id%3)*.48)
 			slot.brain.hell=game.hell_director
+			slot.brain.avoidance.coordinator=game.crowd
 			actor.pose_barrel(actor.facing().lerp(Vector3.DOWN,.33).normalized())
 		elif not slot.brain.body.is_inside_tree():
 			var actor := slot.brain.body

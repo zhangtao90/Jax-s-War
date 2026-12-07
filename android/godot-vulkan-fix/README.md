@@ -32,27 +32,5 @@ Checksums:
 d127fcead3a3d11015dbc7d3d07f772ca4bbd09a4ae6ef17b279de78c1021ba6  godot-lib.template_release.aar
 ```
 
-The complete diff against the pinned official base is provided as
-[`lifecycle.patch`](lifecycle.patch), including both upstream changes and
-the PICO guard. To rebuild on Linux with JDK 17, the NDK above, and SCons:
-
-```bash
-git clone https://github.com/godotengine/godot.git
-cd godot
-git checkout 35e80b3a8822a9df9be390814b62f44c0a9c69e8
-git apply /path/to/Jax-s-War/android/godot-vulkan-fix/lifecycle.patch
-scons platform=android arch=arm64 target=template_debug ndk_platform=android-29
-scons platform=android arch=arm64 target=template_release ndk_platform=android-29
-cd platform/android/java
-./gradlew generateGodotTemplates
-```
-
-Use the generated AARs from `bin/` in the Godot source tree. A rebuild on
-a different host is not guaranteed to have byte-identical AAR checksums;
-review the build and update `tools/prepare_swan_android.py` checksums when
-deliberately replacing the supplied artifacts.
-
-Godot Engine is distributed under the MIT license. Full engine copyright,
-authors and third-party notices are included in the repository's `licenses/`
-directory. The modified source is available through the pinned official
-source and complete patch.
+Godot Engine is distributed under the MIT license. The upstream copyright
+and license notices remain embedded in the AAR sources and binaries.

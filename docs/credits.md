@@ -2,17 +2,15 @@
 
 ## 游戏内容
 
-关卡布局、交互、角色绑定与动画适配、程序化守卫、植被、游戏图标和自制音效属于本项目制作内容。兔身和卡宾枪使用创作者提供的 AI Studio 辅助模型；兔身的四张输入参考图由创作者独立绘制。生成来源和权利确认材料由创作者保存在本地。
+关卡布局、交互、角色绑定与动画适配、程序化守卫、植被、游戏图标和自制音效属于本项目制作内容。兔身和卡宾枪使用创作者提供的 AI Studio 辅助模型；兔身的四张输入参考图由创作者独立绘制。菜单与结算使用创作者提供的高精度兔子模型。生成来源和权利确认材料由创作者保存在本地。
 
 仓库提供当前游戏使用的成品 GLB、贴图和音频，不包含未采用的模型候选、私人签署材料或真实房间数据。未另行标注的项目内容保留权利。
 
 ## 音频
 
-配乐《The Wire at Dawn》为本项目编排的 80 秒循环，使用 S. Christian Collins 的 [GeneralUser GS](https://github.com/mrbumpy409/GeneralUser-GS) 音色和 FluidSynth 离线渲染。遵循 [GeneralUser GS 音色许可](https://github.com/mrbumpy409/GeneralUser-GS/blob/main/documentation/LICENSE.txt)。仓库提供混音后的 Ogg，不分发音色库。
+菜单、沙漠、雨林和雪山使用创作者提供的四首独立配乐。敌人使用 22 句英语战斗语音，每句包含中距离与远距离版本；完整台词及触发语义见 [`台词索引.tsv`](../assets/audio/voice/台词索引.tsv)。这些音频的生成或录制记录与发布权利证明由创作者在仓库外归档。
 
-英语接敌 / 搜索录音归属 vortexxian 和 Unvanquished 团队，按 CC BY-SA 4.0 使用；受伤 / 倒下录音来自 Tremulous / Unvanquished，Chris McCarthy 配音，按 CC BY-SA 2.5 使用。处理包括裁去静音、单声道转换、淡入淡出、轻微饱和及电平调整；改编录音仍按各自原许可提供。
-
-完整原文件名、固定源版本、归属和许可链接见 [voice/credits.txt](../assets/audio/voice/credits.txt)。该说明随 APK 打包。枪声、脚步、冲击和换弹为自制音效。
+枪声、脚步、冲击、换弹、消声手枪、结算音效以及开场的直升机、风声和雪地摩托音效为本项目制作内容。
 
 ## 贴图与字体
 

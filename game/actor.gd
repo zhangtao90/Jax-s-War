@@ -99,6 +99,8 @@ var frozen_visual: Node3D
 var frozen_joints := PackedVector3Array()
 var freeze_pending := false
 var bake_job: StaticMesh.BakeJob
+var loadout: RefCounted
+signal eliminated(at: Vector3)
 
 func _ready() -> void:
 	add_to_group(LIVE_BODY_GROUP)
@@ -135,6 +137,8 @@ func _ready() -> void:
 	muzzle_from_aim = aim_rest.affine_inverse() * skeleton.get_bone_global_rest(emitter_bone).origin
 	forward_in_aim = aim_rest.basis.inverse() * Vector3.FORWARD
 	weapon_arms = WeaponArms.new(skeleton, chest_joint, aim_bone)
+	if not is_guard:
+		loadout = preload("res://game/scout_loadout.gd").new(self)
 	var hand_space := SphereShape3D.new()
 	hand_space.radius = .113 if is_heavy else .072
 	weapon_clearance.shape = hand_space
@@ -297,6 +301,8 @@ func pose_barrel(world_axis: Vector3, shove := 0.0, avoid_contact := false, shoo
 	weapon_contact.clear()
 	compact_hold = false
 	weapon_arms.restore()
+	if loadout != null:
+		loadout.prepare_pose()
 	var base := skeleton.get_bone_global_pose_no_override(aim_bone)
 	var neutral := (base.basis * forward_in_aim).normalized()
 	var requested := world_axis.normalized() if not world_axis.is_zero_approx() else facing()
@@ -405,6 +411,8 @@ func _clear_held_weapon(base: Transform3D, neutral: Vector3, target: Vector3, po
 
 func _apply_weapon_pose(pose: Transform3D) -> void:
 	weapon_arms.apply(pose, false, compact_hold)
+	if loadout != null:
+		loadout.sync(pose)
 	shoulder_pivot = joint_world(weapon_arms.arms[0].shoulder)
 	muzzle = skeleton.to_global(pose * muzzle_from_aim)
 	barrel_axis = (skeleton.global_basis * (pose.basis * forward_in_aim)).normalized()
@@ -717,6 +725,10 @@ func _tuck_crouch_pose() -> void:
 func pose_reload(progress: float) -> void:
 	if not alive():
 		return
+	if loadout != null and loadout.kind == Carbine.Kind.PISTOL:
+		loadout.reload_pose(progress)
+		_sync_scout_targets()
+		return
 	reload_overlay_active = true
 	weapon_arms.restore()
 	var t := reload_anim.length * clampf(progress, 0.0, 1.0)
@@ -734,6 +746,8 @@ func pose_reload(progress: float) -> void:
 	weapon_arms.apply(skeleton.get_bone_global_pose_no_override(aim_bone), true)
 	skeleton.force_update_all_bone_transforms()
 	muzzle = skeleton.to_global(skeleton.get_bone_global_pose(emitter_bone).origin)
+	if loadout != null:
+		loadout.sync(skeleton.get_bone_global_pose(aim_bone))
 	if not is_guard and alive():
 		_sync_scout_targets()
 
@@ -793,6 +807,7 @@ func impact(direction := Vector3.ZERO, point := Vector3.INF, joint := -1) -> voi
 	var contact := point if point.is_finite() else joint_world(chest_joint)
 	health -= 1
 	if not alive():
+		eliminated.emit(global_position)
 		var momentum := velocity
 		remove_from_group(LIVE_BODY_GROUP)
 		collision_layer = 0

@@ -58,6 +58,8 @@ func verify_hell(g:Node3D)->void:
 	expect(d.heard==count,"Out-of-range sprint cannot wake the squad")
 	var evidence:=s.body.position+Vector3(1,0,2)
 	d.report(s,evidence)
+	expect(d.reports==0 and d.deliveries==0,"Confirmed reports wait before alerting peers")
+	d.step(1.5)
 	var offsets:Dictionary={}
 	var correct:=true
 	for peer:GuardBrain in g.guards:

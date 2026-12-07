@@ -10,6 +10,7 @@ const SPRINT_SPEED := 4.55
 const FOLLOW_HALF := Vector2(2.8, 2.2)
 const FOLLOW_RATE := 1.9
 const DISTANT_STEP := .15
+const HELL_START_GRENADES := 8
 const INSPECT_CLIPS: Array[StringName] = [&"idle", &"walk", &"run", &"crouch_idle", &"crouch_walk", &"scan"]
 
 enum Mission { ACTIVE, LOST, COMPLETE }
@@ -22,6 +23,12 @@ var desktop: DesktopControls
 var fx := PulseFX.new()
 var audio := OutpostAudio.new()
 var weapon := Carbine.new()
+var weapons: Array[Carbine] = [weapon,Carbine.new(Carbine.Kind.PISTOL),Carbine.new(Carbine.Kind.GRENADE)]
+var weapon_index := 0
+var trigger_was_down := false
+var grenade_charging := false
+var grenade_charge := 0.0
+var grenades: Node3D
 var hero: OutpostActor
 var guards: Array[GuardBrain] = []
 var mission := Mission.ACTIVE
@@ -48,9 +55,12 @@ var profile_contact := false
 var study_motion:=false
 var hell_mode:=false
 var hell_director: RefCounted
+var crowd: RefCounted
 signal desktop_ready(success: bool)
 var desktop_progress := Callable()
 var prepare_error := ""
+var presentation: Node
+var stats := {"shots":0,"hits":0,"kills":0,"heavy_kills":0,"grenades":0,"damage":0}
 
 func _ready() -> void:
 	set_process(false)
@@ -66,6 +76,9 @@ func _ready() -> void:
 	desktop_ready.emit(ready)
 
 func prepare_mission(controls: SwanControls, progress := Callable()) -> bool:
+	var grenade_weapon := weapons[Carbine.Kind.GRENADE]
+	grenade_weapon.unlimited = not hell_mode
+	grenade_weapon.rounds = HELL_START_GRENADES if hell_mode else 1
 	if hell_mode:hell_director=preload("res://game/hell_director.gd").new(self)
 	vr_mode = controls != null
 	arena.build_deferred = true
@@ -83,11 +96,20 @@ func prepare_mission(controls: SwanControls, progress := Callable()) -> bool:
 		await get_tree().process_frame
 	add_child(fx)
 	add_child(audio)
-	if shell_managed and audio.music != null:
-		audio.music.stream_paused = true
+	grenades = preload("res://game/grenades.gd").new()
+	grenades.game = self
+	add_child(grenades)
 	hero = spawn_actor(false, arena.mission_start())
+	crowd = preload("res://game/guard_crowd.gd").new(arena)
 	scene_follow = hero.position-VIEW_CENTER
-	enemy_stream = EnemyStream.new(self,arena.patrol_routes())
+	var patrols := arena.patrol_routes()
+	var extra: Array[PackedVector3Array] = []
+	if hell_mode:
+		extra = preload("res://game/extraction_guards.gd").routes(arena,patrols)
+		if extra.size()!=2:
+			prepare_error="撤离点 8 米内没有两处安全的重装敌人站位。"
+			return false
+	enemy_stream = EnemyStream.new(self,patrols,extra)
 	if vr_mode:
 		desktop = controls
 		desktop.arena = arena
@@ -153,8 +175,6 @@ func launch_mission() -> void:
 		if study_motion:
 			GuardProfile.motion_probe=preload("res://game/motion_study.gd").new()
 			GuardProfile.motion_probe.configure(self)
-	if audio.music != null:
-		audio.music.stream_paused = false
 	if vr_mode:
 		var statistics := preload("res://game/swan_performance.gd").new()
 		statistics.game = self
@@ -163,6 +183,13 @@ func launch_mission() -> void:
 		desktop.activate()
 	set_process(true)
 	set_physics_process(true)
+	presentation = preload("res://game/mission_presentation.gd").new()
+	presentation.game = self
+	add_child(presentation)
+	var has_intro := not arena.deferred_prepare()
+	audio.begin_scene_music(biome,has_intro)
+	if has_intro:
+		presentation.begin_intro()
 	print("JAX'S WAR READY | %s %s %s | %d loaded / %d patrol slots" % [
 		"Swan" if vr_mode else "PC","SCAN" if arena.deferred_prepare() else "PRESET",biome_name(),
 		guards.size(),enemy_stream.slots.size()])
@@ -183,9 +210,12 @@ func spawn_actor(guard: bool, position_at: Vector3, heavy := false) -> OutpostAc
 	body.health = 8 if body.is_heavy else 2 if guard else 6
 	body.position = position_at
 	add_child(body, true)
+	if guard and hell_director != null:
+		body.eliminated.connect(hell_director.mark_death.bind(body.get_instance_id()))
 	return body
 
 func _process(delta: float) -> void:
+	if presentation_active(): return
 	if vr_mode:
 		signal_flash = maxf(0,signal_flash-delta)
 		return
@@ -268,15 +298,20 @@ func inspect_actor(mode: int) -> OutpostActor:
 	return null
 
 func _physics_process(delta: float) -> void:
+	if presentation_active(): return
 	var started := Time.get_ticks_usec() if vr_mode or guard_profile!=null else 0
 	var swan := desktop as SwanControls
 	if swan!=null:
 		swan.update_hud(self)
-		swan.controller_guide.aiming=desktop.grip() and hero.alive()
+		swan.controller_guide.aiming=desktop.active and hero.alive()
 		swan.controller_guide.aim_camera=desktop.camera
 		swan.controller_guide.recoil_open=weapon.bloom
-	var aiming := desktop.grip() and hero.alive()
+	var aiming := desktop.active and hero.alive()
 	if not desktop.active or mission != Mission.ACTIVE or desktop.inspect:
+		grenade_charging = false
+		grenade_charge = 0.
+		trigger_was_down = desktop.trigger()
+		grenades.show_preview(false)
 		if swan != null:
 			swan.update_controller_guide(get_world_3d())
 		simulation_ms.clear()
@@ -315,16 +350,21 @@ func _physics_process(delta: float) -> void:
 		guard_profile.contact_fixture(self)
 	enemy_stream.refresh(delta)
 	elapsed += delta
-	var cue := weapon.advance(delta)
-	if cue > 0:
-		audio.reload_at(hero.global_position, cue)
+	if desktop.take_switch():
+		switch_weapon()
+	for item in weapons:
+		var cue := item.advance(delta)
+		if item == weapon and cue > 0:
+			audio.reload_at(hero.global_position, cue)
 	hero.reloading = weapon.loading()
 	if desktop.take_reload():
 		reload_weapon()
 
 	var wants_fire := desktop.trigger()
-	# The VR pointer remains visible independently of the scout's aiming pose.
-	# Reuse its single scene query when grip activates aiming.
+	var pressed := wants_fire and not trigger_was_down
+	var released := not wants_fire and trigger_was_down
+	trigger_was_down = wants_fire
+	# Both platforms use their scene ray without an aiming modifier.
 	var controller_hit := swan.update_controller_guide(get_world_3d()) if swan != null else {}
 	aim_hit = {}
 	if aiming and not weapon.loading():
@@ -339,7 +379,6 @@ func _physics_process(delta: float) -> void:
 	var crouch := desktop.crouched or hero.crouch_amount > .23
 	var sprint := wants_sprint and hero.crouch_amount == 0.0
 	var speed := CROUCH_SPEED if crouch else SPRINT_SPEED if sprint else WALK_SPEED
-	speed *= .80 if aiming and not sprint else 1.0
 	stride_label = "QUIET" if crouch else "SPRINT" if sprint else "WALK"
 	hero.move_ground(move, speed, delta, 10.0 if sprint else 8.0 if crouch else 11.0, 13.0)
 	if has_target:
@@ -356,37 +395,62 @@ func _physics_process(delta: float) -> void:
 	elif has_target:
 		alignment = hero.point_barrel(target, weapon.recoil)
 		muzzle_clipped = not muzzle_cover().is_empty()
-	elif wants_fire and not aiming:
-		hero.point_forward(weapon.recoil)
 	else:
 		var low := .41 if sprint else .18
 		hero.carry_barrel(low, weapon.recoil)
 	var aim_ready := has_target and not muzzle_clipped and alignment > .972
-	if wants_fire and (not aiming or aim_ready) and weapon.ready_to_fire():
+	if weapon.kind == Carbine.Kind.GRENADE:
+		if pressed and not weapon.unlimited and weapon.rounds == 0:
+			banner = "手雷用尽 · 击杀敌人补充"
+		if pressed and weapon.ready_to_fire() and has_target:
+			grenade_charging = true
+			grenade_charge = 0.
+		if grenade_charging and wants_fire:
+			grenade_charge = minf(grenades.CHARGE_TIME,grenade_charge+delta)
+		if released and grenade_charging:
+			if has_target and not muzzle_clipped and weapon.ready_to_fire() and grenades.throw_from(hero,hero.muzzle,target,grenade_charge):
+				weapon.commit(true,0.,0.)
+				stats.grenades += 1
+				banner = "手雷已投出 · 4 秒引信"
+			grenade_charging = false
+			grenade_charge = 0.
+		grenades.show_preview(has_target and (weapon.unlimited or weapon.rounds > 0),
+			hero.muzzle,target,grenade_charge,delta)
+		fx.guide(false,Vector3.ZERO,Vector3.ZERO,false)
+	else:
+		grenades.show_preview(false)
+	var fire_now := wants_fire if weapon.kind == Carbine.Kind.RIFLE else pressed if weapon.kind == Carbine.Kind.PISTOL else false
+	if fire_now and aim_ready and weapon.ready_to_fire():
 		var kick := weapon.commit(aiming, hero.crouch_amount, hero.move_speed)
 		if swan != null:
 			swan.shot_feedback()
-		if aiming:
-			hero.point_barrel(target, kick)
-		else:
-			hero.point_forward(kick)
-		var end := aimed_shot_end(target) if aiming else hero.muzzle + hero.barrel_axis*RANGE
+		hero.point_barrel(target, kick)
+		var end := aimed_shot_end(target)
 		var contact := muzzle_cover()
 		muzzle_clipped = not contact.is_empty()
 		if muzzle_clipped:
+			stats.shots += 1
 			# No tracer or damage past cover swept by the muzzle during the kick.
 			fx.discharge(hero.shoulder_pivot, contact["position"], false, true)
-			audio.gunshot(hero.shoulder_pivot, false)
+			audio.gunshot(hero.shoulder_pivot, false,weapon.kind==Carbine.Kind.PISTOL)
 			audio.impact(contact["position"], false)
 			alert_from_shot(hero, hero.shoulder_pivot)
 		else:
 			fire(hero, MeshTargets.trace(get_world_3d(), hero.muzzle, end), end)
 		if weapon.rounds == 0:
 			reload_weapon()
-	update_guide(aiming, muzzle_clipped)
+	if weapon.kind != Carbine.Kind.GRENADE:
+		update_guide(aiming, muzzle_clipped)
+	grenades.step(delta)
+	if not hero.alive():
+		set_mission(Mission.LOST)
+		return
+	if hell_director != null:
+		hell_director.step(delta)
 	var hero_done := Time.get_ticks_usec() if vr_mode or guard_profile!=null else 0
 	if guard_profile != null: guard_profile.begin()
 	var squad := enemy_stream.sensing_squad()
+	crowd.step(delta,guards)
 	for i in guards.size():
 		var guard := guards[i]
 		if GuardProfile.active and guard.tracking(): GuardProfile.values[GuardProfile.ENGAGED] += 1
@@ -430,17 +494,18 @@ func _physics_process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if vr_mode or desktop == null:
 		return
-	if event is InputEventKey and event.physical_keycode == KEY_M and event.pressed and not event.echo:
-		audio.toggle_music()
-	elif shell_managed:
+	if shell_managed:
 		return
-	elif event.is_action_pressed("restart", false):
+	elif restart_event(event) and can_restart():
 		desktop.deactivate()
-		if not arena.adaptive():
+		if not arena.deferred_prepare():
 			get_tree().reload_current_scene()
-	elif event is InputEventKey and event.physical_keycode == KEY_F6 and event.pressed and not event.echo and not arena.adaptive():
+	elif event is InputEventKey and event.physical_keycode == KEY_F6 and event.pressed and not event.echo and not arena.deferred_prepare():
 		desktop.deactivate()
 		get_tree().change_scene_to_file("res://game/mr_setup.tscn")
+	elif mission!=Mission.ACTIVE and not arena.deferred_prepare() and event is InputEventKey \
+			and event.physical_keycode==KEY_ESCAPE and event.pressed and not event.echo:
+		get_tree().change_scene_to_file("res://game/swan.tscn")
 
 func footsteps(sprinting: bool, quiet: bool) -> void:
 	if not hero.ground_stride.made_contact:
@@ -449,6 +514,7 @@ func footsteps(sprinting: bool, quiet: bool) -> void:
 	last_hearing_radius = .64 if quiet else 5.3 if sprinting else 2.4
 	audio.footstep(footfall, .24 if quiet else 1.0 if sprinting else .58)
 	if hell_director!=null and sprinting and hero.move_speed>WALK_SPEED:
+		last_hearing_radius = hell_director.RUN_RADIUS
 		hell_director.sound(hero.global_position,false)
 		return
 	for guard in guards:
@@ -459,10 +525,25 @@ func reload_weapon() -> void:
 		hero.start_reload()
 		fx.guide(false, Vector3.ZERO, Vector3.ZERO, false)
 
+func switch_weapon() -> void:
+	weapon.cancel_reload()
+	weapon_index = (weapon_index+1)%weapons.size()
+	weapon = weapons[weapon_index]
+	hero.reloading = false
+	hero.loadout.select(weapon.kind)
+	grenade_charging = false
+	grenade_charge = 0.
+	# Switching never creates a new semi-auto press or releases a cancelled grenade.
+	trigger_was_down = desktop.trigger()
+	banner = weapon.title()
+	signal_flash = .6
+
 func guards_left() -> int:
 	return enemy_stream.alive_count()
 
 func aimed_shot_end(target: Vector3) -> Vector3:
+	if weapon.kind == Carbine.Kind.PISTOL:
+		return hero.muzzle+hero.barrel_axis*weapon.max_range
 	var distance := minf(72.0, maxf(target.distance_to(hero.muzzle)+8.0, RANGE))
 	return hero.muzzle + hero.barrel_axis*distance
 
@@ -477,6 +558,10 @@ func update_guide(show: bool, muzzle_clipped := false) -> void:
 		fx.guide(false, Vector3.ZERO, Vector3.ZERO, false)
 		return
 	var point: Vector3 = aim_hit["position"]
+	if weapon.kind == Carbine.Kind.PISTOL and hero.muzzle.distance_to(point)>weapon.max_range:
+		aim_blocked = true
+		fx.guide(true,hero.muzzle,hero.muzzle+(point-hero.muzzle).limit_length(weapon.max_range),true,true)
+		return
 	if (hero.pointing_offset+hero.aim_disturbance()).length_squared() > .000025:
 		var end := aimed_shot_end(point)
 		var deflected := MeshTargets.trace(get_world_3d(), hero.muzzle, end)
@@ -503,6 +588,8 @@ func guard_shot(shooter: OutpostActor, end: Vector3) -> Dictionary:
 	return get_world_3d().direct_space_state.intersect_ray(query)
 
 func alert_from_shot(shooter: OutpostActor, origin: Vector3) -> void:
+	if shooter == hero and weapon.kind == Carbine.Kind.PISTOL:
+		return
 	if hell_director!=null and shooter==hero:
 		hell_director.sound(hero.global_position,true)
 		return
@@ -517,36 +604,75 @@ func fire(shooter: OutpostActor, result: Dictionary, miss: Vector3) -> void:
 	var collider := result.get("collider") as Object
 	if target == null and collider != null and collider.has_meta("target"):
 		target = collider.get_meta("target") as OutpostActor
+	if shooter == hero:
+		stats.shots += 1
+		if target != null and target.is_guard and target.alive(): stats.hits += 1
 	var finish: Vector3 = result.get("position", miss)
 	if shooter.is_guard:
 		shooter.animate_fire()
 	fx.discharge(shooter.muzzle, finish, shooter.is_guard, not result.is_empty())
-	audio.gunshot(shooter.muzzle, shooter.is_guard)
+	audio.gunshot(shooter.muzzle,shooter.is_guard,shooter==hero and weapon.kind==Carbine.Kind.PISTOL,
+		shooter.is_heavy)
 	if not result.is_empty():
 		audio.impact(finish, target != null)
 	if target == null:
 		return
-	var incoming := (finish-shooter.muzzle).normalized()
-	var hit_direction := incoming if not incoming.is_zero_approx() else shooter.barrel_axis
+	damage_actor(target,shooter.muzzle,finish,collider,result.get("shape",-1),shooter)
+
+func damage_actor(target: OutpostActor, origin: Vector3, finish: Vector3, collider: Object = null,
+		shape := -1, source: OutpostActor = null) -> void:
+	var incoming := (finish-origin).normalized()
+	var hit_direction := incoming if not incoming.is_zero_approx() else Vector3.UP
 	var was_alive := target.alive()
+	var previous_health := target.health
 	target.impact(hit_direction, finish,
-		target.struck_joint(collider, result.get("shape",-1)))
+		target.struck_joint(collider,shape) if collider != null else target.chest_joint)
+	if target==hero and was_alive:
+		stats.damage += maxi(0,previous_health-maxi(0,target.health))
+	if source==hero and target.is_guard and was_alive and not target.alive():
+		stats.kills += 1
+		if target.is_heavy: stats.heavy_kills += 1
 	if target.is_guard and target.alive():
 		for guard in guards:
 			if guard.body == target:
-				guard.react_to_hit(hit_direction,shooter.muzzle.distance_to(finish))
+				guard.react_to_hit(hit_direction,origin.distance_to(finish))
 				break
 	if target.is_guard and was_alive:
-		audio.say(target, OutpostAudio.Voice.PAIN if target.alive() else OutpostAudio.Voice.DOWN)
+		audio.say(target,OutpostAudio.Voice.HIT if target.alive() else OutpostAudio.Voice.DOWN)
 	if target == hero:
 		if was_alive and desktop is SwanControls:
 			(desktop as SwanControls).hit_feedback()
 		banner = "侦察员受伤"
 	else:
 		banner = "守卫受伤" if target.alive() else "守卫倒下"
+	if hell_mode and source == hero and target.is_guard and was_alive and not target.alive():
+		weapons[Carbine.Kind.GRENADE].rounds += 1
+		banner = "守卫倒下 · 手雷 +1"
 	signal_flash = .63
 
 func set_mission(next: Mission) -> void:
+	if mission!=Mission.ACTIVE or next==Mission.ACTIVE: return
 	mission = next
+	audio.stop_music()
 	fx.guide(false, Vector3.ZERO, Vector3.ZERO, false)
 	desktop.deactivate()
+	if presentation == null:
+		presentation = preload("res://game/mission_presentation.gd").new()
+		presentation.game = self
+		add_child(presentation)
+	var report := stats.duplicate()
+	report.seconds = elapsed
+	presentation.finish(next==Mission.COMPLETE,report)
+
+func presentation_active() -> bool:
+	return is_instance_valid(presentation) and presentation.busy()
+
+func can_restart() -> bool:
+	return not presentation_active() or presentation.result_ready
+
+func skip_intro() -> bool:
+	return is_instance_valid(presentation) and presentation.skip_intro()
+
+func restart_event(event: InputEvent) -> bool:
+	return event.is_action_pressed("restart",false) or (mission!=Mission.ACTIVE and
+		event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed and event.double_click)

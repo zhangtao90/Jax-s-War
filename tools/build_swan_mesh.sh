@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-toolchain="${SWAN_TOOLCHAIN_DIR:-$root_dir/.toolchain}"
+toolchain="${SWAN_TOOLCHAIN_DIR:-$root_dir/../swan_vibe_app/.swan}"
 source_dir="$root_dir/native/swan_mesh"
 work_dir="$root_dir/builds/swan-mesh"
 addon="$root_dir/addons/swan_mesh"
@@ -12,10 +12,6 @@ scons_bin="${SWAN_SCONS_BIN:-$toolchain/venv/bin/scons}"
 ndk_version="${SWAN_NDK_VERSION:-29.0.14206865}"
 jobs="${SWAN_MESH_JOBS:-8}"
 
-if [[ ! -f "$godot_cpp/SConstruct" || ! -d "$SWAN_OPENXR_INCLUDE/openxr" || ! -x "$scons_bin" ]]; then
-    echo "Native dependencies missing. Run python3 tools/setup_native.py first." >&2
-    exit 2
-fi
 mkdir -p "$work_dir/godot-cpp" "$addon/bin"
 touch "$root_dir/builds/.gdignore"
 # Build into an isolated copy so 4.6 bindings and objects cannot overwrite another app's.

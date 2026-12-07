@@ -114,7 +114,7 @@ func _process(_delta: float) -> void:
 			"head_position":str(controls.camera.global_position),"head_basis":str(controls.camera.global_basis),
 			"left_tracked":controls.left.get_has_tracking_data(),"right_tracked":controls.right.get_has_tracking_data(),
 			"left_stick":str(controls.left.get_vector2("primary")),"left_grip":controls.left.get_float("grip"),
-			"right_grip":controls.right.get_float("grip"),"right_trigger":controls.right.get_float("trigger"),
+			"right_trigger":controls.right.get_float("trigger"),
 			"controller_ray_visible":controls.controller_guide.line.visible,
 			"controller_hit_visible":controls.controller_guide.endpoint.visible,
 			"hero_position":str(game.hero.position),"rounds":game.weapon.rounds,"crouched":controls.crouched,

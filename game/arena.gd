@@ -313,8 +313,8 @@ func scan_material(id: String, tint: Color, quant: float, bump: float) -> Standa
 func lighting(fog_density := .0042) -> void:
 	var world_env := WorldEnvironment.new()
 	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0,0,0,0)
+	env.background_mode = Environment.BG_SKY
+	env.sky = preload("res://game/virtual_sky.gd").build(0)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("#a5b6c0")
 	env.ambient_light_energy = .61

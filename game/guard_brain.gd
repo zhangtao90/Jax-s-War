@@ -56,6 +56,11 @@ var last_seen := Vector3.ZERO
 var has_seen := false
 var alerted := false
 var recognized_corpses := {}
+var recognized_deaths := {}
+var avoidance: RefCounted
+var dodging := false
+var dodge_target := Vector3.INF
+var dodge_tick := 0.0
 var next_sense := 0.0
 var sensing_elapsed := 0.0
 var seen_time := 0.0
@@ -119,6 +124,7 @@ func hell_clue(snapshot: Vector3, slot: int) -> void:
 func _init(actor: OutpostActor, field: OutpostArena, points: PackedVector3Array, phase: float) -> void:
 	body = actor
 	arena = field
+	avoidance = preload("res://game/guard_avoidance.gd").new(body,arena)
 	patrol_points = points
 	clock = phase
 	hold_seconds = .92 + absf(phase)*.37
@@ -205,6 +211,8 @@ func react_to_hit(incoming: Vector3, source_distance: float) -> void:
 	visible = false
 	_start_search()
 	body.face_motion(toward_source,.18,12.0)
+	if hell != null:
+		hell.report(self,interest)
 
 func _random_angle(cone_degrees: float) -> Vector2:
 	# Uniform over a disk so no yaw or pitch direction is preferred.
@@ -316,6 +324,12 @@ func sees_corpse(other: OutpostActor) -> bool:
 			exposed += 1
 	return exposed >= 2
 
+func sees_marker(point: Vector3) -> bool:
+	var ray := PhysicsRayQueryParameters3D.create(eye(),eye(),MeshTargets.COVER)
+	ray.hit_from_inside = true
+	return _clear_sample(body.get_world_3d().direct_space_state,ray,gaze(),vision_parameters(),
+		point+Vector3.UP*.25,body.facing() if arena.adaptive() else Vector3.ZERO)
+
 func _perceive(delta: float, hero: OutpostActor, squad: Array[GuardBrain]) -> void:
 	next_sense -= delta
 	sensing_elapsed += delta
@@ -349,7 +363,9 @@ func _perceive(delta: float, hero: OutpostActor, squad: Array[GuardBrain]) -> vo
 		seen_time = 0.0
 		unseen_time += tick
 		if unseen_time>=LOSE_SECONDS:reported_contact=false
-	if tracking():
+	if hell != null:
+		hell.discover_deaths(self)
+	if tracking() or hell != null:
 		return
 	for ally in squad:
 		var other := ally.body
@@ -506,8 +522,9 @@ func arrive(p: Vector3, radius := .42) -> bool:
 func advance_motion(delta: float) -> void:
 	if not body.alive():
 		return
+	avoidance.speed = motion_speed
 	var start := Time.get_ticks_usec() if GuardProfile.active else 0
-	body.move_ground(motion_wish, motion_speed, delta, motion_accel)
+	body.move_ground(avoidance.steer(motion_wish,delta), motion_speed, delta, motion_accel)
 	if GuardProfile.active: GuardProfile.add_time(GuardProfile.MOVE,start)
 	pose_travel += body.ground_travel
 
@@ -519,6 +536,7 @@ func step(delta: float, hero: OutpostActor, squad: Array[GuardBrain] = [], motio
 		body.tick_pose(delta)
 		return false
 	clock += delta
+	avoidance.track(squad)
 	clue_age += delta
 	cooldown -= delta
 	var sample_start := Time.get_ticks_usec() if GuardProfile.active else 0
@@ -665,6 +683,16 @@ func step(delta: float, hero: OutpostActor, squad: Array[GuardBrain] = [], motio
 				try_shot = aim and cooldown <= (.000001 if body.is_heavy else 0.0)
 	if suspect_fire:
 		facing=flat(interest-body.global_position)
+	var danger := _grenade_escape(delta)
+	if danger.is_finite():
+		wish = towards(danger,delta,.2)
+		facing = wish
+		speed = SPRINT_SPEED
+		lower = false
+		run = true
+		aim = false
+		try_shot = false
+		suspect_fire = false
 	body.set_stance(lower, delta)
 	var crouch := lower or body.crouch_amount > .23
 	if crouch:
@@ -679,7 +707,7 @@ func step(delta: float, hero: OutpostActor, squad: Array[GuardBrain] = [], motio
 	motion_accel = 10.0 if run else 8.0 if crouch else 12.0
 	advance_motion(delta if motion_delta < 0.0 else motion_delta)
 	var pose_start := Time.get_ticks_usec() if GuardProfile.active else 0
-	body.face_motion(facing if not facing.is_zero_approx() else wish, delta, 12.0 if aim else 8.5)
+	body.face_motion(facing if not facing.is_zero_approx() else body.velocity.slide(Vector3.UP), delta, 12.0 if aim else 8.5)
 	var frame_travel := body.ground_travel
 	body.ground_travel = pose_travel
 	body.choose_locomotion(crouch, run, strafe, delta, clip)
@@ -730,3 +758,47 @@ func step(delta: float, hero: OutpostActor, squad: Array[GuardBrain] = [], motio
 		body.carry_barrel(.33)
 	if GuardProfile.active: GuardProfile.add_time(GuardProfile.HOLD,hold_start)
 	return false
+
+func _grenade_escape(delta: float) -> Vector3:
+	if hell == null or body.is_heavy:
+		return Vector3.INF
+	var mission := body.get_parent()
+	if mission == null or not ("grenades" in mission) or mission.grenades == null:
+		return Vector3.INF
+	var threat: Vector3 = mission.grenades.danger(body.global_position+Vector3.UP*.5)
+	if not threat.is_finite():
+		if dodging:
+			dodging = false
+			_start_search()
+		return Vector3.INF
+	if not dodging:
+		dodging = true
+		dodge_tick = 0.
+		if not alerted:
+			interest = threat
+			interest_cue = Cue.GUNSHOT
+			_start_search()
+	dodge_tick -= delta
+	if dodge_tick <= 0.:
+		dodge_tick = .35
+		var away := flat(body.global_position-threat).normalized()
+		if away.is_zero_approx():
+			away = body.facing()
+		var best := -INF
+		dodge_target = body.global_position
+		for angle: float in [0.,.6,-.6,1.2,-1.2,2.,-2.,PI]:
+			var candidate := body.global_position+away.rotated(Vector3.UP,angle)*7.
+			var cell := arena.nearest_cell(candidate)
+			if arena.grid.is_point_solid(cell):
+				continue
+			var p := arena.grid.get_point_position(cell)
+			candidate = arena.ground_point(Vector3(p.x,body.position.y,p.y))
+			var planned := arena.route(body.global_position,candidate)
+			if planned.size()<2:
+				continue
+			var length := OutpostArena.path_length(planned)
+			var score := candidate.distance_to(threat)-length*.25
+			if score > best:
+				best = score
+				dodge_target = candidate
+	return dodge_target

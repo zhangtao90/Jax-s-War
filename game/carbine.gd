@@ -9,8 +9,15 @@ const EMPTY_TIME := 2.08
 const RELOAD_CUES := [0.20, 0.54, 0.81]
 const SWAY := [0.31, -0.12, 0.42, 0.28, -0.22, -0.34, 0.12]
 const GOLDEN_ANGLE := 2.39996323
+enum Kind { RIFLE, PISTOL, GRENADE }
+const LABELS := ["卡宾枪", "消声手枪", "手雷"]
+
+var kind := Kind.RIFLE
+var capacity := CAPACITY
+var max_range := 72.0
 
 var rounds := CAPACITY
+var unlimited := false
 var reload_left := 0.0
 var reload_length := 0.0
 var reload_cue := 0
@@ -19,6 +26,21 @@ var recoil := Vector2.ZERO
 var bloom := 0.0
 var shots := 0
 
+func _init(selected: Kind = Kind.RIFLE) -> void:
+	kind = selected
+	capacity = 9 if kind == Kind.PISTOL else 1 if kind == Kind.GRENADE else CAPACITY
+	max_range = 20.0 if kind != Kind.RIFLE else 72.0
+	rounds = capacity
+	unlimited = kind == Kind.GRENADE
+
+func title() -> String:
+	return LABELS[kind]
+
+func cancel_reload() -> void:
+	reload_left = 0.0
+	reload_length = 0.0
+	reload_cue = 0
+
 func loading() -> bool:
 	return reload_left > 0
 
@@ -26,9 +48,11 @@ func progress() -> float:
 	return 1.0 - reload_left / reload_length if loading() else 0.0
 
 func begin_reload() -> bool:
-	if loading() or rounds == CAPACITY:
+	if kind == Kind.GRENADE or loading() or rounds == capacity:
 		return false
 	reload_length = EMPTY_TIME if rounds == 0 else RELOAD_TIME
+	if kind == Kind.PISTOL:
+		reload_length = 1.45
 	reload_left = reload_length
 	reload_cue = 0
 	return true
@@ -40,7 +64,7 @@ func advance(delta: float) -> int:
 	if loading():
 		reload_left = maxf(0, reload_left - delta)
 		if not loading():
-			rounds = CAPACITY
+			rounds = capacity
 			return 4
 		if reload_cue < RELOAD_CUES.size() and progress() >= RELOAD_CUES[reload_cue]:
 			reload_cue += 1
@@ -48,10 +72,17 @@ func advance(delta: float) -> int:
 	return 0
 
 func ready_to_fire() -> bool:
-	return not loading() and rounds > 0 and cooldown < .00001
+	return not loading() and (unlimited or rounds > 0) and cooldown < .00001
 
 func commit(aimed: bool, crouch: float, speed: float) -> Vector2:
 	assert(ready_to_fire())
+	if kind != Kind.RIFLE:
+		rounds -= int(not unlimited)
+		shots += 1
+		cooldown = .22 if kind == Kind.PISTOL else .75
+		recoil = Vector2.ZERO
+		bloom = 0.0
+		return Vector2.ZERO
 	# Use measured travel, so braking or pressing against a wall settles the cone.
 	var moving := clampf(speed/2.35, 0.0, 1.0)
 	var running := smoothstep(2.35, 4.55, speed)

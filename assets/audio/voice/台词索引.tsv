@@ -1,0 +1,45 @@
+编号	状态	英文台词	中文释义	距离	文件	秒
+1	发现	He's here!	他在这儿！	mid	mid/01_spotted_here.wav	1.172
+1	发现	He's here!	他在这儿！	far	far/01_spotted_here.wav	1.172
+2	发现	Contact!	发现目标！	mid	mid/02_spotted_contact.wav	1.345
+2	发现	Contact!	发现目标！	far	far/02_spotted_contact.wav	1.345
+3	发现	There! There!	那儿！那儿！	mid	mid/03_spotted_there.wav	0.972
+3	发现	There! There!	那儿！那儿！	far	far/03_spotted_there.wav	0.972
+4	发现	Over there!	在那边！	mid	mid/04_spotted_over_there.wav	1.145
+4	发现	Over there!	在那边！	far	far/04_spotted_over_there.wav	1.145
+5	发现	I saw him!	我看到他了！	mid	mid/05_spotted_saw_him.wav	0.991
+5	发现	I saw him!	我看到他了！	far	far/05_spotted_saw_him.wav	0.991
+6	搜索	Still looking!	还在找！	mid	mid/06_search_looking.wav	0.944
+6	搜索	Still looking!	还在找！	far	far/06_search_looking.wav	0.944
+7	搜索	Nothing here!	这里没有！	mid	mid/07_search_nothing.wav	0.948
+7	搜索	Nothing here!	这里没有！	far	far/07_search_nothing.wav	0.948
+8	搜索	Where is he?!	他在哪儿？！	mid	mid/08_search_where.wav	0.935
+8	搜索	Where is he?!	他在哪儿？！	far	far/08_search_where.wav	0.935
+9	警觉	Quiet! Quiet!	安静！安静！	mid	mid/09_search_quiet.wav	1.625
+9	警觉	Quiet! Quiet!	安静！安静！	far	far/09_search_quiet.wav	1.625
+10	警觉	Behind you!	你后面！	mid	mid/10_alert_behind.wav	0.966
+10	警觉	Behind you!	你后面！	far	far/10_alert_behind.wav	0.966
+11	交火	Cover me!	掩护我！	mid	mid/11_combat_cover.wav	1.424
+11	交火	Cover me!	掩护我！	far	far/11_combat_cover.wav	1.424
+12	交火	Reloading!	换弹！	mid	mid/12_combat_reloading.wav	0.965
+12	交火	Reloading!	换弹！	far	far/12_combat_reloading.wav	0.965
+13	交火	Under fire!	我们遭到射击！	mid	mid/13_combat_under_fire.wav	1.026
+13	交火	Under fire!	我们遭到射击！	far	far/13_combat_under_fire.wav	1.026
+14	交火	It’s too loud!	太吵了！	mid	mid/14_combat_too_loud.wav	1.145
+14	交火	It’s too loud!	太吵了！	far	far/14_combat_too_loud.wav	1.145
+15	追击	Get him!	抓住他！	mid	mid/15_combat_get_him.wav	1.530
+15	追击	Get him!	抓住他！	far	far/15_combat_get_him.wav	1.530
+16	警觉	Grenade!	手雷！	mid	mid/16_alert_grenade.wav	1.222
+16	警觉	Grenade!	手雷！	far	far/16_alert_grenade.wav	1.222
+17	撤退	Fall back!	撤退！	mid	mid/17_combat_fallback.wav	1.262
+17	撤退	Fall back!	撤退！	far	far/17_combat_fallback.wav	1.262
+18	受伤	I’m hit!	我中弹了！	mid	mid/18_hurt_hit.wav	1.311
+18	受伤	I’m hit!	我中弹了！	far	far/18_hurt_hit.wav	1.311
+19	濒死	I’m dying... I’m dying!	我快死了……	mid	mid/19_hurt_dying.wav	1.990
+19	濒死	I’m dying... I’m dying!	我快死了……	far	far/19_hurt_dying.wav	1.990
+20	濒死	Can’t... breathe.	喘……不上气。	mid	mid/20_hurt_breathe.wav	0.977
+20	濒死	Can’t... breathe.	喘……不上气。	far	far/20_hurt_breathe.wav	0.977
+21	喝止	Don’t move!	别动！	mid	mid/21_order_stop.wav	0.943
+21	喝止	Don’t move!	别动！	far	far/21_order_stop.wav	0.943
+22	丢失目标	He’s gone! He’s gone!	他不见了！	mid	mid/22_lost_contact.wav	2.000
+22	丢失目标	He’s gone! He’s gone!	他不见了！	far	far/22_lost_contact.wav	2.000

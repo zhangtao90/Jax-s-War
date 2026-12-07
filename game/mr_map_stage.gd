@@ -1,5 +1,5 @@
 extends Node
-## One frozen snapshot per A press; SDK acquisition continues independently.
+## One frozen snapshot per build request; SDK acquisition continues independently.
 
 const HeightMap := preload("res://game/mr_heightmap.gd")
 const Indicator := preload("res://game/mr_map_indicator.gd")
@@ -83,6 +83,15 @@ func request_build(snapshot: Array, context: Dictionary, save := false) -> bool:
 		" chunks=",frozen_raw_mesh.size()," archive=",archive_dir)
 	return true
 
+func resume_scan() -> void:
+	assert(state == State.READY)
+	state = State.EXPLORING
+	frozen_raw_mesh = []
+	frozen_context = {}
+	output = {}
+	archive_dir = ""
+	_clear_overlay()
+
 func _process(delta: float) -> void:
 	if task_id >= 0:
 		if not WorkerThreadPool.is_task_completed(task_id):
@@ -108,7 +117,7 @@ func _process(delta: float) -> void:
 				"elapsed_ms": output.elapsed_ms,"archive": archive_dir}))
 		else:
 			state = State.FAILED
-			last_error = worker.error if not worker.error.is_empty() else "地图生成被中断，请按 A 重试"
+			last_error = worker.error if not worker.error.is_empty() else "地图生成被中断，请双击右扳机重试"
 			failure_left = FAILURE_SECONDS
 			indicator.failed = true
 			indicator.detail = last_error

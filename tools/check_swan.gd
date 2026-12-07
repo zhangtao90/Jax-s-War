@@ -49,6 +49,7 @@ func run() -> void:
 	var saw_stick := false
 	var saw_aim := false
 	var saw_menu := false
+	var saw_right_grip := false
 	for profile in map.get_interaction_profiles():
 		check(profile.interaction_profile_path in ["/interaction_profiles/bytedance/pico4_controller","/interaction_profiles/oculus/touch_controller"],"only verified PICO and Touch profiles exported")
 		for binding in profile.get_bindings():
@@ -58,12 +59,14 @@ func run() -> void:
 			saw_stick = saw_stick or (binding.action.resource_name == "primary" and binding.binding_path == "/user/hand/left/input/thumbstick")
 			saw_aim = saw_aim or (binding.action.resource_name == "aim_pose" and binding.binding_path == "/user/hand/right/input/aim/pose")
 			saw_menu = saw_menu or (binding.action.resource_name == "menu_button" and binding.binding_path == "/user/hand/left/input/menu/click")
+			saw_right_grip = saw_right_grip or (binding.action.resource_name == "grip" and binding.binding_path.begins_with("/user/hand/right/"))
 	check(saw_y,"Y is bound to left crouch action")
 	check(saw_b,"B is bound to right reload action")
-	check(saw_a,"A is bound to the right controller map-generation action")
+	check(saw_a,"A is bound to the right controller weapon-cycle action")
 	check(saw_stick,"left stick uses native two axis vector")
 	check(saw_aim,"right aiming uses runtime aim pose")
 	check(saw_menu,"left menu button is mapped separately from system buttons")
+	check(not saw_right_grip,"Right aim uses tracking without an analog grip binding")
 	var config := ConfigFile.new()
 	config.load("res://project.godot")
 	check(config.get_value("application","run/main_scene") == "res://game/swan.tscn","PC and Swan share the same startup scene")
@@ -106,11 +109,17 @@ func run() -> void:
 	tracking.set_input("grip",.8)
 	tracking.set_input("trigger",.9)
 	controls.sample_trigger(0.,0)
-	check(controls.sprint() and controls.grip() and controls.trigger(),"native analog grip and trigger reach game controls")
+	check(controls.sprint() and controls.trigger(),"native left grip and right trigger reach game controls")
 	controls.left_button("by_button")
 	check(controls.crouched,"native Y button toggles crouch")
 	controls.right_button("by_button")
 	check(controls.take_reload() and not controls.take_reload(),"native B button creates one reload request")
+	controls.right_button("ax_button")
+	check(controls.take_switch() and not controls.take_switch(),"Right A creates one weapon-cycle request")
+	controls.input_locked = true
+	controls.right_button("ax_button")
+	check(not controls.take_switch(),"Right A is ignored while gameplay input is locked")
+	controls.input_locked = false
 	var camera := Camera3D.new()
 	camera.far = 30.
 	camera.position = Vector3(3,4,5)
@@ -136,14 +145,14 @@ func run() -> void:
 	var hit := controls.update_controller_guide(hand.get_world_3d())
 	check(not hit.is_empty() and Vector3(hit.position).is_equal_approx(Vector3(.1,0,-4.5)),
 		"controller ray ends at the actual scene triangle intersection")
-	check(not controls.grip() and guide.line.visible and guide.endpoint.visible and
+	check(guide.line.visible and guide.endpoint.visible and
 		guide.endpoint.global_position.is_equal_approx(Vector3(.1,0,-4.5)),
 		"ray and intersection remain visible with grip released")
 	check(guide.line.to_global(Vector3.DOWN*.5).is_equal_approx(hand.global_position)
 		and guide.line.to_global(Vector3.UP*.5).is_equal_approx(hit.get("position",Vector3.INF)),
 		"rendered beam spans the controller origin to the exact hit")
 	controls.deactivate()
-	check(not controls.update_controller_guide(hand.get_world_3d()).is_empty() and guide.line.visible and not controls.grip(),
+	check(not controls.update_controller_guide(hand.get_world_3d()).is_empty() and guide.line.visible and not controls.active,
 		"mission end disables aim without hiding the tracked pointer")
 	target.free()
 	check(controls.update_controller_guide(hand.get_world_3d()).is_empty() and guide.line.visible and not guide.endpoint.visible
@@ -174,7 +183,7 @@ func check_rig_scale() -> void:
 	root.add_child(rig)
 	check(is_equal_approx(rig.origin.world_scale,20.) and is_equal_approx(rig.camera.far*rig.physical_scale,50.),
 		"Cold startup uses the default XR scale with a 50 m far plane")
-	for scale_m: float in [.075,SceneScale.DEFAULT]:
+	for scale_m: float in [1.,SceneScale.DEFAULT]:
 		rig.set_physical_scale(scale_m)
 		rig.controller_guide.guide(true,Vector3.ZERO,Vector3.FORWARD*30.,true)
 		var guide := rig.controller_guide
@@ -186,9 +195,9 @@ func check_rig_scale() -> void:
 			and is_equal_approx(hit_radius*scale_m,.0042),
 			"Clipping, HUD and pointer keep their real dimensions at scale %s" % scale_m)
 		var old_dimensions := [Vector2(.256666667,.139027778),Vector2(.286805556,.167222222),
-			Vector2(.280972222,.155555556)]
+			Vector2(.405416667,.155555556)]
 		var previous_centres := [Vector2(-.534722222,.332986111),Vector2(-.519652778,-.317916667),
-			Vector2(.522569444,-.32375)]
+			Vector2(.460347222,-.32375)]
 		for i in rig.hud.status_panels.size():
 			var status:MeshInstance3D = rig.hud.status_panels[i]
 			var physical_size:Vector2 = status.mesh.size*status.global_basis.x.length()*scale_m

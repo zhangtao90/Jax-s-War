@@ -139,3 +139,21 @@ func discharge(start: Vector3, finish: Vector3, guard: bool, hit: bool) -> void:
 			var tween := create_tween()
 			tween.tween_property(flake, "global_position", finish + Vector3(rng.randf_range(-.29,.29), rng.randf_range(.12,.38), rng.randf_range(-.29,.29)), .21).set_ease(Tween.EASE_OUT)
 			fade(flake, .21)
+
+func explosion(at: Vector3) -> void:
+	var mesh := SphereMesh.new()
+	mesh.radius = .35
+	mesh.height = .7
+	mesh.radial_segments = 12
+	mesh.rings = 5
+	var flash := mesh_node(mesh,Color("#ffd698"))
+	flash.global_position = at
+	create_tween().tween_property(flash,"scale",Vector3.ONE*6.,.20)
+	fade(flash,.28)
+	for i in 8:
+		var fragment := mesh_node(mesh,Color("#8f7d66"))
+		fragment.global_position = at
+		fragment.scale = Vector3.ONE*.30
+		var direction := Vector3(cos(i*TAU/8.),.4+float(i%3)*.17,sin(i*TAU/8.))
+		create_tween().tween_property(fragment,"global_position",at+direction*1.8,.48).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		fade(fragment,.5)

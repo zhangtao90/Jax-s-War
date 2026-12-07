@@ -9,6 +9,7 @@ class Arm:
 	var hand: int
 	var socket: Vector3
 	var grip: Vector3
+	var grip_offset := Vector3.ZERO
 	var upper_length: float
 	var lower_length: float
 
@@ -80,6 +81,7 @@ func apply(pose: Transform3D, animated_arms := false, compact := false) -> void:
 		var rest_forearm := hand.origin-elbow.origin
 		if not animated_arms:
 			hand = relative_aim*hand
+			hand.origin += pose.basis*arm.grip_offset
 		var socket := torso*arm.socket
 		if compact:
 			var outward := signf(socket.x-torso.origin.x)

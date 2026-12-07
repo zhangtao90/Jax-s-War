@@ -5,7 +5,6 @@ extends DesktopControls
 signal menu_pressed
 signal trigger_pressed
 signal restart_pressed
-signal map_requested
 signal stage_advance_requested
 signal floor_confirmed
 
@@ -44,8 +43,11 @@ var trigger_armed := false
 var previous_tap_ms := -1
 var desktop_preview := false
 var initial_placement := Transform3D.IDENTITY
-var map_capture_enabled := false
-var stage_advance_enabled := false
+var stage_advance_enabled := false:
+	set(value):
+		if stage_advance_enabled != value:
+			stage_advance_enabled = value
+			reset_trigger()
 var physical_scale := SceneScale.DEFAULT
 var shot_tail_us := -1
 var feedback_requests := Vector3i.ZERO # right onset / right decay / left hit
@@ -63,6 +65,7 @@ var floor_prompt_centimetres := 999999
 var floor_passthrough_active := false
 var floor_vendor_passthrough := false
 var floor_previous_blend_mode := XRInterface.XR_ENV_BLEND_MODE_OPAQUE
+var passthrough_requested := true
 
 func _haptics_ready(hand: XRController3D) -> bool:
 	return not desktop_preview and active and not transition and xr != null and \
@@ -218,7 +221,7 @@ func _process(_delta: float) -> void:
 		else:
 			begin_floor_confirmation()
 	var focused := desktop_preview or (xr != null and xr.get_session_state() == OpenXRInterface.SESSION_STATE_FOCUSED)
-	if focused and placed and not desktop_preview and not floor_passthrough_active:
+	if focused and placed and passthrough_requested and not desktop_preview and not floor_passthrough_active:
 		start_floor_passthrough()
 	if floor_confirming:
 		pointer_enabled = false
@@ -238,7 +241,7 @@ func _process(_delta: float) -> void:
 			floor_trigger_armed = false
 		return
 	pointer_enabled = not transition and placed and tracking and focused
-	active = pointer_enabled and mission_enabled and not stopped and not hud.canvas.help_open
+	active = pointer_enabled and mission_enabled and not stopped and not input_locked and not hud.canvas.help_open
 	if shot_tail_us >= 0:
 		var now := Time.get_ticks_usec()
 		if not _haptics_ready(right) or now-shot_tail_us>20000:
@@ -273,6 +276,14 @@ static func floor_adjusted_origin(base: Transform3D, adjustment_metres: float,
 	return adjusted
 
 func begin_floor_confirmation() -> void:
+	if floor_confirming:
+		return
+	# Reopening starts at the last confirmed floor, including manual changes.
+	origin.transform = initial_placement
+	pointer_enabled = false
+	active = false
+	reset_trigger()
+	controller_guide.guide(false,Vector3.ZERO,Vector3.ZERO,false)
 	floor_confirming = true
 	floor_trigger_armed = false
 	floor_snap_active = false
@@ -334,7 +345,7 @@ func snap_floor_to_hand() -> void:
 	update_floor_prompt()
 
 func start_floor_passthrough() -> bool:
-	if floor_passthrough_active or xr == null or not xr.is_initialized():
+	if not passthrough_requested or floor_passthrough_active or xr == null or not xr.is_initialized():
 		return floor_passthrough_active
 	var alpha := XRInterface.XR_ENV_BLEND_MODE_ALPHA_BLEND
 	floor_previous_blend_mode = xr.environment_blend_mode
@@ -350,7 +361,19 @@ func start_floor_passthrough() -> bool:
 	return floor_passthrough_active
 
 func ensure_passthrough() -> bool:
+	passthrough_requested = true
 	return start_floor_passthrough()
+
+func set_passthrough_enabled(enabled: bool) -> void:
+	passthrough_requested = enabled
+	if enabled:
+		start_floor_passthrough()
+	else:
+		stop_floor_passthrough()
+		if xr != null and xr.is_initialized():
+			xr.environment_blend_mode = XRInterface.XR_ENV_BLEND_MODE_OPAQUE
+	print("SWAN_PASSTHROUGH_MODE requested=",enabled," active=",floor_passthrough_active,
+		" blend=",xr.environment_blend_mode if xr != null else -1)
 
 func stop_floor_passthrough() -> void:
 	if not floor_passthrough_active and not floor_vendor_passthrough:
@@ -424,7 +447,7 @@ func left_button(action: String) -> void:
 		menu_pressed.emit()
 	elif action == "by_button" and active:
 		crouched = not crouched
-	elif action == "ax_button" and pointer_enabled:
+	elif action == "ax_button" and pointer_enabled and not input_locked:
 		hud.toggle_help()
 		reset_trigger()
 
@@ -433,11 +456,10 @@ func right_button(action: String) -> void:
 	if floor_confirming and action == "by_button":
 		floor_snap_active = true
 		floor_trigger_armed = false
-	elif action == "ax_button" and map_capture_enabled and (desktop_preview or
-			(head_tracked() and xr != null and xr.get_session_state() == OpenXRInterface.SESSION_STATE_FOCUSED)):
-		map_requested.emit()
-	elif action == "by_button" and active:
-		reload_requested = true
+	elif active and not input_locked:
+		match action:
+			"ax_button": switch_requested = true
+			"by_button": reload_requested = true
 
 func right_button_released(action: String) -> void:
 	if floor_confirming and action == "by_button":
@@ -470,7 +492,6 @@ func sample_trigger(value: float, time_ms: int) -> void:
 
 func set_gameplay(enabled: bool, loading: bool) -> void:
 	shot_tail_us = -1
-	map_capture_enabled = false
 	stage_advance_enabled = false
 	mission_enabled = enabled
 	transition = loading
@@ -481,10 +502,8 @@ func set_gameplay(enabled: bool, loading: bool) -> void:
 	hud.present(enabled and not loading)
 	crouched = false
 	reload_requested = false
+	switch_requested = false
 	reset_trigger()
-
-func grip() -> bool:
-	return active and right.get_has_tracking_data() and right.get_float("grip") >= BUTTON_THRESHOLD
 
 func trigger() -> bool:
 	return active and right.get_has_tracking_data() and trigger_armed and right.get_float("trigger") >= BUTTON_THRESHOLD
@@ -527,6 +546,7 @@ func deactivate() -> void:
 	active = false
 	stopped = true
 	reload_requested = false
+	switch_requested = false
 	reset_trigger()
 
 func update_hud(game: Node3D) -> void:

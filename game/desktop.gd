@@ -16,7 +16,9 @@ var fire_consumed := false
 var active := false
 var crouched := false
 var reload_requested := false
+var switch_requested := false
 var home_view := HOME_VIEW
+var input_locked := false
 
 func _ready() -> void:
 	var bindings := {
@@ -24,7 +26,7 @@ func _ready() -> void:
 		"orbit_left": KEY_LEFT, "orbit_right": KEY_RIGHT, "orbit_up": KEY_UP, "orbit_down": KEY_DOWN,
 		"slide_left": KEY_J, "slide_right": KEY_L, "slide_far": KEY_I, "slide_near": KEY_K,
 		"slide_up": KEY_U, "slide_down": KEY_O,
-		"restart": KEY_F5, "crouch": KEY_C, "sprint": KEY_SHIFT, "reload": KEY_R,
+		"restart": KEY_F5, "crouch": KEY_C, "sprint": KEY_SHIFT, "reload": KEY_R, "switch_weapon": KEY_Q,
 		"inspect": KEY_F2, "preview_motion": KEY_F3, "help": KEY_F1, "reset_view": KEY_HOME,
 	}
 	for action: StringName in bindings:
@@ -33,14 +35,15 @@ func _ready() -> void:
 			var key := InputEventKey.new()
 			key.physical_keycode = bindings[action]
 			InputMap.action_add_event(action, key)
-	for pair in [["trigger", MOUSE_BUTTON_LEFT], ["grip", MOUSE_BUTTON_RIGHT]]:
-		if not InputMap.has_action(pair[0]):
-			InputMap.add_action(pair[0])
-			var button := InputEventMouseButton.new()
-			button.button_index = pair[1]
-			InputMap.action_add_event(pair[0], button)
+	if not InputMap.has_action("trigger"):
+		InputMap.add_action("trigger")
+		var button := InputEventMouseButton.new()
+		button.button_index = MOUSE_BUTTON_LEFT
+		InputMap.action_add_event("trigger", button)
 
 func _input(event: InputEvent) -> void:
+	if input_locked:
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.physical_keycode == KEY_ESCAPE:
 			deactivate()
@@ -48,6 +51,8 @@ func _input(event: InputEvent) -> void:
 			crouched = not crouched
 		elif active and not inspect and event.is_action_pressed("reload"):
 			reload_requested = true
+		elif active and not inspect and event.is_action_pressed("switch_weapon"):
+			switch_requested = true
 	if event is InputEventMouseButton and event.pressed:
 		match event.button_index:
 			MOUSE_BUTTON_LEFT:
@@ -63,9 +68,11 @@ func _input(event: InputEvent) -> void:
 func deactivate() -> void:
 	active = false
 	reload_requested = false
+	switch_requested = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func activate() -> void:
+	if input_locked: return
 	active = true
 	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
 	fire_consumed = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
@@ -80,8 +87,10 @@ func pointer() -> Vector2:
 func pointer_inside() -> bool:
 	return get_viewport().get_visible_rect().has_point(pointer())
 
-func grip() -> bool:
-	return active and Input.is_action_pressed("grip")
+func take_switch() -> bool:
+	var requested := switch_requested
+	switch_requested = false
+	return requested
 
 func trigger() -> bool:
 	if fire_consumed:

@@ -19,7 +19,7 @@ func build(target) -> bool:
 	walker = Walk.new()
 	layout.course = walker.route(ground)
 	if layout.course.size() < 2:
-		layout.error = "未找到连通的出发与撤离路线，请扩大扫描范围或减小场景比例。"
+		layout.error = "未找到连通的出发与撤离路线，请扩大扫描范围。"
 		return false
 	layout.start = layout.course[0]
 	layout.goal = layout.course[-1]
@@ -37,7 +37,7 @@ func build(target) -> bool:
 	_cluster_ground()
 	_grow_hillside()
 	if layout.sites.is_empty():
-		layout.error = "当前比例放不下完整街区，请减小比例或扩大扫描范围。"
+		layout.error = "扫描范围放不下完整街区，请扩大扫描范围。"
 		return false
 	return true
 

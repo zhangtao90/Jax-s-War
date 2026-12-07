@@ -14,9 +14,9 @@ const STATUS_SCALE := .75 # 1.5 times the preceding half-size HUD.
 const STATUS_OUTER_REFERENCE_SCALE := .5
 const STATUS_OUTER_DIRECTIONS := [Vector2(-1,-1),Vector2(-1,1),Vector2(1,1)]
 const STATUS_FILL := Color(.17,.25,.28,.22)
-const STATUS_RECTS := [Rect2(38,36,264,143),Rect2(38,691,295,172),Rect2(1113,703,289,160)]
+const STATUS_RECTS := [Rect2(38,36,264,143),Rect2(38,691,295,172),Rect2(985,703,417,160)]
 const SCAN_TITLE := "环顾四周 · 扫描空间"
-const SCAN_ACTION := "环境扫描完成后，请按右 A 建立场景地图"
+const SCAN_ACTION := "环境扫描完成后，双击右扳机建立场景地图"
 var game:Node3D
 var xr_mode:=false
 var combat:=false
@@ -78,6 +78,7 @@ func panel(rect:Rect2)->void:
 	draw_line(a+Vector2(0,14),a+Vector2(0,38),CYAN,3.,true)
 
 func _draw()->void:
+	if is_instance_valid(game) and game.presentation_active(): return
 	var scale_factor:=size/SIZE
 	draw_set_transform(Vector2.ZERO,0.,scale_factor)
 	if combat and is_instance_valid(game) and not help_open:
@@ -160,17 +161,45 @@ func segment_digit(at:Vector2,digit:int,scale_:float,tint:Color)->void:
 
 func draw_ammo(weapon:Carbine)->void:
 	status_backplate(2)
-	label(Vector2(1134,733),"卡宾枪  /  弹匣",17,MUTED)
+	draw_weapon_icon(Vector2(1008,765),weapon.kind)
+	label(Vector2(1015,837),"A 切换" if xr_mode else "Q 切换",16,MUTED)
+	label(Vector2(1134,733),weapon.title()+("  /  投掷" if weapon.kind==Carbine.Kind.GRENADE else "  /  弹匣"),17,MUTED)
+	if weapon.kind==Carbine.Kind.GRENADE:
+		var empty := not weapon.unlimited and weapon.rounds == 0
+		label(Vector2(1134,795),"∞" if weapon.unlimited else "× %d"%weapon.rounds,40,RED if empty else AMBER)
+		label(Vector2(1250,794),"20 m",25,MUTED)
+		label(Vector2(1290,733),"4 秒引信",15,MUTED)
+		label(Vector2(1134,827),"暂无手雷 · 击杀补充" if empty else
+			"松开投掷" if game.grenade_charging else "按住提高弧线",18,RED if empty else CYAN)
+		draw_rect(Rect2(1135,845,242,4),Color(.22,.3,.32))
+		draw_rect(Rect2(1135,845,242*game.grenade_charge/1.2,4),AMBER)
+		return
 	var tint:=AMBER if weapon.loading() else RED if weapon.rounds<6 else WHITE
 	segment_digit(Vector2(1131,750),floori(weapon.rounds/10.),.95,tint)
 	segment_digit(Vector2(1181,750),weapon.rounds%10,.95,tint)
-	label(Vector2(1254,816),"/ 30",30,MUTED)
+	label(Vector2(1254,816),"/ %d"%weapon.capacity,30,MUTED)
 	if weapon.loading():
 		draw_rect(Rect2(1135,845,242*weapon.progress(),3),AMBER)
 		label(Vector2(1273,759),"换弹中",17,AMBER)
 	else:
-		for i in Carbine.CAPACITY:
-			draw_rect(Rect2(1135+i*8,845,5,4),CYAN if i<weapon.rounds else Color(.22,.3,.32))
+		var stride:=242./weapon.capacity
+		for i in weapon.capacity:
+			draw_rect(Rect2(1135+i*stride,845,stride-3,4),CYAN if i<weapon.rounds else Color(.22,.3,.32))
+
+func draw_weapon_icon(at:Vector2,kind:int)->void:
+	if kind==Carbine.Kind.GRENADE:
+		draw_circle(at+Vector2(44,21),23,CYAN,true,-1,true)
+		draw_rect(Rect2(at+Vector2(34,-11),Vector2(20,14)),CYAN)
+		draw_polyline(PackedVector2Array([at+Vector2(40,-9),at+Vector2(69,-3),at+Vector2(74,28)]),WHITE,5,true)
+	elif kind==Carbine.Kind.PISTOL:
+		draw_colored_polygon(PackedVector2Array([at+Vector2(7,4),at+Vector2(66,4),at+Vector2(66,20),
+			at+Vector2(36,20),at+Vector2(28,46),at+Vector2(10,46),at+Vector2(17,20),at+Vector2(7,20)]),CYAN)
+		draw_rect(Rect2(at+Vector2(65,6),Vector2(28,11)),WHITE)
+	else:
+		draw_colored_polygon(PackedVector2Array([at+Vector2(0,7),at+Vector2(22,14),at+Vector2(27,6),
+			at+Vector2(70,6),at+Vector2(70,21),at+Vector2(49,21),at+Vector2(54,41),at+Vector2(42,44),
+			at+Vector2(35,21),at+Vector2(29,37),at+Vector2(21,32),at+Vector2(24,20),at+Vector2(0,25)]),CYAN)
+		draw_rect(Rect2(at+Vector2(70,10),Vector2(27,6)),WHITE)
 
 func controller_shape(at:Vector2,left_hand:bool)->void:
 	var s:=-1. if left_hand else 1.
@@ -212,24 +241,25 @@ func draw_help()->void:
 		leader(Vector2(454,359),Vector2(205,424),"X · 按键指南")
 		leader(Vector2(499,468),Vector2(205,494),"握键 · 冲刺")
 		leader(Vector2(1001,327),Vector2(1235,369),"B · 换弹",true)
-		leader(Vector2(976,359),Vector2(1235,426),"A · 实景重新建图",true)
-		leader(Vector2(935,468),Vector2(1235,494),"握键 · 瞄准",true)
+		leader(Vector2(976,359),Vector2(1235,426),"A · 切换武器",true)
+		leader(Vector2(935,468),Vector2(1235,494),"射线 · 默认瞄准",true)
 		leader(Vector2(974,297),Vector2(1235,311),"扳机 · 射击 / 确认",true)
 		label(Vector2(202,603),"左菜单键  ·  返回菜单 / 上一阶段",22)
-		label(Vector2(202,647),"右扳机双击  ·  扫描下一步 / 任务结束后重开",22,CYAN)
+		label(Vector2(202,647),"右扳机双击  ·  跳过开场 / 扫描下一步 / 结算后重开",22,CYAN)
 		label(Vector2(202,701),"左扳机、摇杆按下、右摇杆：未分配    系统键：PICO 系统功能",17,MUTED)
 	else:
 		var lines:=["WASD  移动        Shift  冲刺        C  蹲伏 / 起身",
-			"右键按住  瞄准        左键  射击        R  换弹",
-			"F5  重开        F6  实景地图选择        Esc  菜单",
+			"默认瞄准 · 左键射击        Q 切换武器        R 换弹",
+			"手雷：按住左键提高弧线 · 松开投掷 · 4 秒后爆炸",
+			"双击左键  跳过开场 / 结算后重开        Esc  菜单",
 			"方向键 / 滚轮  调整视角        Home  重置视角",
 			"IJKL / UO  平移与升降镜头        F2 / F3  角色 / 动作",
-			"M  配乐开关        F1  收起指南"]
-		for i in lines.size():label(Vector2(208,278+i*68),lines[i],24,CYAN if i==0 else WHITE)
+			"F1  收起指南        F5  重开        F6  实景地图选择"]
+		for i in lines.size():label(Vector2(208,263+i*62),lines[i],23,CYAN if i==0 else WHITE)
 
 func draw_pointer()->void:
 	var p:Vector2=game.desktop.pointer()
-	var aimed:bool=game.desktop.grip() and game.mission==0
+	var aimed:bool=game.desktop.active and game.mission==0
 	var dark:bool=game.biome==2
 	var tint:=INK if dark else CYAN
 	if not aimed:

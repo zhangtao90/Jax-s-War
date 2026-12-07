@@ -196,9 +196,10 @@ func _search(peak: Vector2, shift: Vector2) -> bool:
 					or nodes[summit].top-candidate.y < terrain.bounds.size.y*.45):
 				candidate = Vector3.INF
 			if candidate.is_finite():
-				var score := (candidate.y-terrain.bounds.position.y)*5. + float(parents[cell].depth)*.35
-				if flat_map:
-					score -= Terrain.xz(candidate).distance_to(peak)
+				# Preserve the low entrance / elevated goal of imported hills,
+				# but prefer opposite ends instead of the shortest stair chain.
+				var gap := Terrain.xz(candidate).distance_to(Terrain.xz(nodes[summit].center))
+				var score := -gap+(candidate.y-terrain.bounds.position.y)*.1
 				if score < edge_score and _open_connection(_reserve_walk(candidate,site.center),cell,parents,incoming):
 					edge_score = score
 					first = cell
@@ -219,6 +220,9 @@ func _search(peak: Vector2, shift: Vector2) -> bool:
 			edge = _edge_start(Terrain.xz(nodes[summit].center),rect)
 		if not edge.is_finite():
 			return false
+	var extent := maxf(terrain.bounds.size.x,terrain.bounds.size.z)
+	if Terrain.xz(edge).distance_to(Terrain.xz(nodes[summit].center)) < maxf(14.,extent*.60):
+		return false
 	start = edge
 	goal = nodes[summit].center
 	course.append(start)

@@ -81,6 +81,7 @@ func enter_biome(shell: Node, selected: int) -> bool:
 	shell.confirm_card()
 	check(shell.phase == Shell.Phase.LOADING and not shell.controls.active,
 		"Biome selection immediately masks and blocks gameplay")
+	check(not shell.menu_music.playing,"Mission loading stops menu music immediately")
 	return await wait_for_phase(shell,Shell.Phase.MISSION)
 
 func run() -> void:
@@ -116,6 +117,9 @@ func run() -> void:
 	check(Screen.biome_at(Shell.panel_ray(panel,hand,(biome_aim-hand).normalized())) == 2,
 		"Tracked ray selects the snow reference card")
 	check(Shell.panel_ray(panel,hand,panel.basis.z).x < 0.,"A ray pointing away cannot select the menu")
+	var floor_aim := panel*Shell.panel_point(Screen.FLOOR_CALIBRATION_BUTTON.get_center())
+	check(Screen.FLOOR_CALIBRATION_BUTTON.has_point(Shell.panel_ray(panel,hand,(floor_aim-hand).normalized())),
+		"Tracked ray reaches the floor calibration button")
 	var scene := load("res://game/swan.tscn") as PackedScene
 	var shell := scene.instantiate()
 	shell.simulate_xr = true
@@ -128,8 +132,23 @@ func run() -> void:
 		and shell.menu_ui.card_images.size() == 5
 		and shell.menu_ui.card_images.all(func(image: Texture2D): return image != null),
 		"Default menu renders its actor and all five reference images")
+	var menu_stream := shell.menu_music.stream as AudioStreamWAV
+	check(shell.menu_music.playing and shell.menu_music.bus==&"Music" and
+		absf(menu_stream.get_length()-140.)<.01 and menu_stream.stereo and
+		menu_stream.loop_mode==AudioStreamWAV.LOOP_FORWARD,
+		"Menu plays the complete 120 second score and its 20 second silent tail as one loop")
+	check(Shell.phase_has_menu_music(Shell.Phase.MENU) and
+		Shell.phase_has_menu_music(Shell.Phase.MR_SELECT) and
+		not Shell.phase_has_menu_music(Shell.Phase.LOADING) and
+		not Shell.phase_has_menu_music(Shell.Phase.MISSION) and
+		not Shell.phase_has_menu_music(Shell.Phase.MR_PREVIEW) and
+		not Shell.phase_has_menu_music(Shell.Phase.MR_BUILD) and
+		not Shell.phase_has_menu_music(Shell.Phase.MR_READY) and
+		not Shell.phase_has_menu_music(Shell.Phase.FLOOR_CALIBRATION),
+		"Only option-bearing menu and MR chooser phases permit menu music")
 	var rig: SwanControls = shell.controls
 	var origin_id := rig.origin.get_instance_id()
+	await check_floor_reentry(shell)
 	shell.menu_ui.move_pointer(Screen.SCAN_CARD.get_center())
 	shell.confirm_card()
 	check(shell.phase == Shell.Phase.MENU and shell.menu_ui.page == Screen.Page.SCAN_SCENES,
@@ -151,12 +170,18 @@ func run() -> void:
 		and game.guards.size() > 0 and game.guards.size() <= 9
 		and game.arena.basin.water != null and game.arena.map_bounds().size == Vector2(50,50),
 		"Full 50 m desert mission is ready before presentation")
-	check_vst_environment(game.arena,"Preset desert")
+	check_virtual_environment(game.arena,"Preset desert")
+	check(not rig.passthrough_requested and not root.transparent_bg,
+		"Preset introduction disables VST before its first revealed frame")
 	var vr_start: Vector3 = game.hero.position
 	var vr_ids: Array = game.enemy_stream.active_ids.duplicate()
 	await check_sheltered_start(game,"XR preset desert")
+	check(not rig.passthrough_requested and not root.transparent_bg,
+		"Completing the introduction keeps preset gameplay opaque")
+	check_swan_weapon_cycle(game,rig)
 	var old_id := game.get_instance_id()
 	game.set_mission(game.Mission.COMPLETE)
+	finish_result(game)
 	rig.sample_trigger(.96,200)
 	check(shell.phase == Shell.Phase.MISSION,"A trigger held at mission end cannot count toward restart")
 	rig.sample_trigger(0.,250)
@@ -181,6 +206,7 @@ func run() -> void:
 	check(shell.phase == Shell.Phase.LOADING,"Left Menu returns through loading")
 	check(await wait_for_phase(shell,Shell.Phase.MENU) and rig.origin.get_instance_id() == origin_id,
 		"Menu, mission and restart share the original XR rig")
+	check(rig.passthrough_requested,"Returning to menu restores the requested passthrough mode")
 	for selected in [1,2]:
 		if not await enter_biome(shell,selected):
 			check(false,"%s selection finishes loading" % ["Rainforest","Snow"][selected-1])
@@ -193,8 +219,27 @@ func run() -> void:
 			and game.arena.map_bounds().size == Vector2(50,50)
 			and game.enemy_stream.slots.size() == 27,
 			"%s card launches the matching 50 m arena" % ["Rainforest","Snow"][selected-1])
-		check_vst_environment(game.arena,"Preset "+game.biome_name())
+		check_virtual_environment(game.arena,"Preset "+game.biome_name())
+		check(not rig.passthrough_requested and not root.transparent_bg,
+			"Every preset biome starts with VST disabled")
+		if selected==1:
+			var cinematic: Node = game.presentation
+			cinematic.set_process(false)
+			rig.sample_trigger(0.,100)
+			rig.sample_trigger(.94,130)
+			rig.sample_trigger(.94,180)
+			check(cinematic.phase==cinematic.Phase.INTRO,"Holding the right trigger does not skip the intro")
+			rig.sample_trigger(0.,203)
+			rig.sample_trigger(.94,253)
+			check(cinematic.phase==cinematic.Phase.INTRO_SKIP and shell.scene_content==game,
+				"Double right trigger skips the intro without restarting")
+			cinematic.advance(cinematic.SKIP_FADE)
+			cinematic.advance(.5)
+			check(not cinematic.busy() and not rig.input_locked and not rig.trigger_armed and
+				is_equal_approx(rig.physical_scale,cinematic.saved_scale) and game.elapsed==0.,
+				"Skip restores the XR scale and requires a fresh release before firing")
 		await check_sheltered_start(game,"XR preset "+game.biome_name())
+		check(not rig.passthrough_requested,"Introduction skip or completion never re-enables VST in gameplay")
 		rig.menu_pressed.emit()
 		check(await wait_for_phase(shell,Shell.Phase.MENU)
 			and rig.origin.get_instance_id() == origin_id,
@@ -232,6 +277,7 @@ func check_headset_preview() -> void:
 	check(shell.phase == Shell.Phase.MENU and shell.menu_ui.page == Screen.Page.SCAN_NOTICE
 		and not bridge.enabled and bridge.started == 0,
 		"First scanned-map use explains spatial data before permission or mesh access")
+	check(shell.menu_music.playing,"Spatial-data notice retains menu music")
 	shell.menu_ui.move_pointer(Screen.NOTICE_BACK.get_center())
 	shell.confirm_card()
 	check(shell.phase == Shell.Phase.MENU and shell.menu_ui.page == Screen.Page.MODES,
@@ -254,6 +300,7 @@ func check_headset_preview() -> void:
 	check(root.transparent_bg and not shell.controls.active and bridge.enabled and bridge.started == 1
 		and shell.scene_content == null and not shell.scene_cache.has(Shell.MISSION_PATH),
 		"Headset MR goes straight to preview without loading a mission")
+	check(not shell.menu_music.playing,"Room scanning and map confirmation keep menu music stopped")
 	var preview := shell.mesh_preview
 	var points := PackedVector3Array([Vector3(1.25,0.5,-2),Vector3(1,1.5,-2),Vector3(2,1.5,-2)])
 	var indices := PackedInt32Array([2,0,1])
@@ -295,20 +342,28 @@ func check_headset_preview() -> void:
 		"vertices": PackedVector3Array([Vector3(0,.4,0),Vector3(3,.4,0),Vector3(3,.4,3),Vector3(0,.4,3)]),
 		"indices": PackedInt32Array([0,1,2,0,2,3])}]
 	bridge.revision += 1
-	shell.controls.right_button("ax_button")
+	var rig: SwanControls = shell.controls
 	var stage := shell.map_stage
+	rig.right_button("ax_button")
+	rig.sample_trigger(0.,400)
+	rig.sample_trigger(.9,430)
+	rig.sample_trigger(.92,510)
+	check(stage.state == shell.MapStage.State.EXPLORING and stage.task_id < 0,
+		"A and a single held trigger cannot freeze the scanned room")
+	rig.sample_trigger(0.,530)
+	rig.sample_trigger(.9,560)
 	var frozen_revision: int = stage.frozen_context.revision
 	var job_id: int = stage.task_id
 	check(stage.state == shell.MapStage.State.BUILDING and stage.panel.visible and not shell.controls.hud.visible,
-		"Right A starts a background map job with the progress ring while staying in MR")
-	shell.controls.right_button("ax_button")
-	check(stage.task_id == job_id,"Repeated A cannot start overlapping map jobs")
+		"Double right trigger freezes the mesh and starts the background map job")
+	double_mr_trigger(rig,600)
+	check(stage.task_id == job_id,"Double trigger during map generation cannot start another job")
 	bridge.snapshot[0].vertices[0] = Vector3(-.5,.4,0)
 	bridge.snapshot[0].version = 2
 	bridge.revision += 1
 	check(stage.frozen_raw_mesh[0].vertices[0] == Vector3(0,.4,0)
 		and stage.frozen_context.revision == frozen_revision,
-		"Frozen raw mesh is an independent A-time copy")
+		"Frozen raw mesh is an independent copy taken on the second trigger press")
 	before = bridge.ticks
 	var deadline := Time.get_ticks_msec()+15000
 	while stage.state == shell.MapStage.State.BUILDING and Time.get_ticks_msec() < deadline:
@@ -321,11 +376,17 @@ func check_headset_preview() -> void:
 		"Normal map generation keeps the spatial snapshot in memory without archiving room data")
 	await check_mr_manual_stages(shell,bridge)
 	stage = shell.map_stage
+	shell.update_mr_preview()
+	double_mr_trigger(rig,7000)
+	select_card(shell,Screen.MR_RESCAN_BUTTON)
+	check(shell.phase == Shell.Phase.MR_PREVIEW and stage.state == shell.MapStage.State.EXPLORING
+		and stage.output.is_empty() and bridge.enabled,
+		"Rescan returns to the live mesh and waits for a fresh double trigger")
 	bridge.snapshot = [{"id": "small","version": 1,
 		"vertices": PackedVector3Array([Vector3(0,.4,0),Vector3(1,.4,0),Vector3(1,.4,1),Vector3(0,.4,1)]),
 		"indices": PackedInt32Array([0,1,2,0,2,3])}]
 	bridge.revision += 1
-	shell.controls.right_button("ax_button")
+	double_mr_trigger(rig,7300)
 	deadline = Time.get_ticks_msec()+15000
 	while stage.state == shell.MapStage.State.BUILDING and Time.get_ticks_msec() < deadline:
 		await process_frame
@@ -338,7 +399,8 @@ func check_headset_preview() -> void:
 	check(stage.state == shell.MapStage.State.EXPLORING and not stage.panel.visible,
 		"Failure automatically returns to exploration without leaving MR")
 	stage.set_process(true)
-	shell.controls.right_button("ax_button")
+	shell.update_mr_preview()
+	double_mr_trigger(rig,7600)
 	shell.controls.menu_pressed.emit()
 	if not await wait_for_phase(shell,Shell.Phase.MENU):
 		check(false,"Left Menu returns from MR preview")
@@ -347,7 +409,7 @@ func check_headset_preview() -> void:
 	check(root.transparent_bg and not bridge.enabled and not is_instance_valid(preview)
 		and shell.controls.origin.transform == shell.controls.initial_placement,
 		"Left Menu stops mesh reads and removes the overlay while global VST stays active")
-	check(not is_instance_valid(stage) and not shell.controls.map_capture_enabled,
+	check(not is_instance_valid(stage) and not rig.stage_advance_enabled,
 		"Exiting during generation cancels the job and cannot publish an old-session result")
 	select_card(shell,Screen.SCAN_CARD)
 	if await wait_for_phase(shell,Shell.Phase.MR_PREVIEW):
@@ -374,27 +436,10 @@ func check_mr_manual_stages(shell: Node, bridge: TestMeshBridge) -> void:
 		check(shell.phase == Shell.Phase.MR_SELECT and shell.menu_ui.mr_scene_choice
 			and shell.menu_ui.card_images[biome+2].resource_path == Shell.CARD_PATHS[biome+2],
 			"Double trigger opens the MR chooser using the matching VR reference image")
-		if biome == 0:
-			check(shell.menu_ui.mr_scale_text == str(SceneScale.DEFAULT),"A fresh MR session uses the shared default scale")
-			select_card(shell,Screen.MR_SCALE_BUTTON)
-			for digit: String in [".","0","0","9"]:
-				select_card(shell,Screen.scale_key(Screen.SCALE_KEYS.find(digit)))
-			select_card(shell,Screen.SCALE_APPLY)
-			check(shell.menu_ui.mr_scale_edit and shell.menu_ui.mr_scale_text == str(SceneScale.DEFAULT),
-				"The controller keypad will not apply a scale below 0.01")
-			select_card(shell,Screen.SCALE_RESET)
-			for digit: String in [".","0","7","5"]:
-				select_card(shell,Screen.scale_key(Screen.SCALE_KEYS.find(digit)))
-			select_card(shell,Screen.SCALE_APPLY)
-			check(not shell.menu_ui.mr_scale_edit and shell.menu_ui.mr_scale_text == "0.075",
-				"The controller keypad accepts custom decimal scale")
-		elif biome == 2:
-			select_card(shell,Screen.MR_SCALE_BUTTON)
-			select_card(shell,Screen.SCALE_RESET)
-			select_card(shell,Screen.SCALE_APPLY)
-			check(shell.menu_ui.mr_scale_text == str(SceneScale.DEFAULT),"MR keypad reset restores the shared default")
-		var scale_m := SceneScale.DEFAULT if biome == 2 else .075
+		check(shell.menu_music.playing,"MR theme options play menu music")
+		var scale_m := SceneScale.DEFAULT
 		select_card(shell,Screen.MR_BIOME_CARDS[biome])
+		check(not shell.menu_music.playing,"MR scene generation stops menu music immediately")
 		if not await wait_for_phase(shell,Shell.Phase.MR_READY):
 			check(false,"MR biome %d finishes generation and placement" % biome)
 			print("MR_STAGE_FAILURE ",shell.mr_notice)
@@ -408,10 +453,11 @@ func check_mr_manual_stages(shell: Node, bridge: TestMeshBridge) -> void:
 		check(not game.is_physics_processing() and not rig.mission_enabled and game.elapsed == old_elapsed
 			and game.arena.theme_biome == biome and game.arena.render_live_terrain,
 			"MR biome %d is visibly prepared but gameplay stays stopped" % biome)
+		check(not shell.menu_music.playing,"Prepared MR terrain confirmation remains silent")
 		check(game.arena.get_node_or_null("Terrain/ExtendedSceneTerrain") != null
 			and rig.origin.transform == Transform3D.IDENTITY and is_equal_approx(rig.origin.world_scale,1./scale_m)
 			and is_equal_approx(game.arena.layout.terrain.physical_scale,scale_m),
-			"The extended themed terrain keeps the measured coordinate alignment")
+			"MR theme %d keeps measured alignment at the fixed 0.05 scale" % biome)
 		check(not guide.arrow.visible and guide.start_marker.visible and guide.goal_marker.visible
 			and is_equal_approx(guide.goal_marker.mesh.get_aabb().size.y*guide.goal_marker.scale.y*scale_m,.20)
 			and absf((guide.goal_marker.position.y-guide.goal.y)*scale_m-1.8) <= .071
@@ -429,6 +475,7 @@ func check_mr_manual_stages(shell: Node, bridge: TestMeshBridge) -> void:
 		check(shell.phase == Shell.Phase.MISSION and game.is_physics_processing()
 			and rig.mission_enabled and game.weapon.rounds == 30 and not rig.trigger_armed,
 			"Second double trigger starts gameplay without leaking a first shot")
+		check(not shell.menu_music.playing,"MR gameplay does not retain menu music")
 		for i in 3: await process_frame
 		if biome != 1:
 			check(guide.arrow.visible and (-guide.arrow.global_basis.z).normalized().dot(Vector3.LEFT) > .999,
@@ -442,40 +489,48 @@ func check_mr_manual_stages(shell: Node, bridge: TestMeshBridge) -> void:
 		check(not guide.arrow.visible,"The same guide does not return after walking away")
 		if biome != 1:
 			await check_mr_restart_panel(shell,game,biome == 0)
+		else:
+			rig.menu_pressed.emit()
+		check(shell.phase == Shell.Phase.MR_PREVIEW and shell.map_stage.state == shell.MapStage.State.READY,
+			"Left Menu returns to the frozen map without starting another scan")
 		rig.camera.position.y = 2.05*rig.units_per_metre()
-		var tracker: XRPositionalTracker
 		if biome == 1:
+			double_mr_trigger(rig,2400)
+			select_card(shell,Screen.MR_RESCAN_BUTTON)
 			# The latest pose is at a normal height, but the camera node still has an old transform.
 			rig.camera.position.y = 80.
-			tracker = XRPositionalTracker.new()
+			var tracker := XRPositionalTracker.new()
 			tracker.name = &"head"
 			tracker.type = XRServer.TRACKER_HEAD
 			XRServer.add_tracker(tracker)
 			tracker.set_pose(&"default",Transform3D(Basis.IDENTITY,Vector3(0,2.05,0)),
 				Vector3.ZERO,Vector3.ZERO,XRPose.XR_TRACKING_CONFIDENCE_HIGH)
-		rig.right_button("ax_button")
-		if tracker != null:
+			double_mr_trigger(rig,2650)
 			XRServer.remove_tracker(tracker)
 			rig.camera.position.y = 2.05*rig.units_per_metre()
-		check(shell.phase == Shell.Phase.MR_PREVIEW and shell.scene_content == null
-			and shell.map_stage.state == shell.MapStage.State.BUILDING
-			and is_equal_approx(rig.physical_scale,SceneScale.DEFAULT)
-			and is_equal_approx(shell.map_stage.frozen_context.head_y,2.05),
-			"A discards the old mission and rebuilds from the current head height in metres")
-		var deadline := Time.get_ticks_msec()+15000
-		while shell.map_stage.state == shell.MapStage.State.BUILDING and Time.get_ticks_msec() < deadline:
-			await process_frame
-		check(shell.map_stage.state == shell.MapStage.State.READY and bridge.enabled,
-			"Regeneration returns to the manual map checkpoint with live SDK updates")
+			check(shell.phase == Shell.Phase.MR_PREVIEW and shell.scene_content == null
+				and shell.map_stage.state == shell.MapStage.State.BUILDING
+				and is_equal_approx(shell.map_stage.frozen_context.head_y,2.05),
+				"Rescan double trigger freezes the current head height in real metres")
+			var deadline := Time.get_ticks_msec()+15000
+			while shell.map_stage.state == shell.MapStage.State.BUILDING and Time.get_ticks_msec() < deadline:
+				await process_frame
+			check(shell.map_stage.state == shell.MapStage.State.READY and bridge.enabled,
+				"Rescan rebuilds the map while live SDK updates continue")
 	var previous_map: Dictionary = shell.map_stage.output
 	shell.update_mr_preview()
 	double_mr_trigger(rig,3000)
 	select_card(shell,Screen.MR_BIOME_CARDS[0])
 	check(shell.phase == Shell.Phase.MR_BUILD,"A valid selection starts placement")
-	rig.right_button("ax_button")
+	double_mr_trigger(rig,3250)
+	check(shell.phase == Shell.Phase.MR_BUILD,"Double trigger during placement cannot start the mission")
+	rig.menu_pressed.emit()
+	double_mr_trigger(rig,3500)
+	select_card(shell,Screen.MR_RESCAN_BUTTON)
+	double_mr_trigger(rig,3750)
 	check(shell.phase == Shell.Phase.MR_PREVIEW and previous_map.has("envelope")
 		and shell.map_stage.output.is_empty(),
-		"A interrupts placement without mutating its published map snapshot")
+		"Returning and rescanning during placement does not mutate the old map snapshot")
 	var deadline := Time.get_ticks_msec()+15000
 	while shell.map_stage.state == shell.MapStage.State.BUILDING and Time.get_ticks_msec() < deadline:
 		await process_frame
@@ -498,11 +553,23 @@ func check_mr_restart_panel(shell: Node, game: Node, won: bool) -> void:
 	shell.menu_panel = shell.make_panel(null)
 	shell.loading_panel = shell.make_panel(null)
 	var frozen: Dictionary = shell.map_stage.output
+	var previous_id: int = game.get_instance_id()
+	var previous_biome: int = game.biome
+	var previous_scale: float = rig.physical_scale
 	game.set_mission(game.Mission.COMPLETE if won else game.Mission.LOST)
+	finish_result(game)
 	double_mr_trigger(rig,5000)
 	var result := "success" if won else "failure"
+	check(await wait_for_phase(shell,Shell.Phase.MISSION) and
+		shell.scene_content.get_instance_id()!=previous_id and shell.scene_content.biome==previous_biome and
+		is_equal_approx(rig.physical_scale,previous_scale) and is_same(shell.map_stage.output,frozen),
+		"MR %s double-click restarts the same map, theme and scale directly" % result)
+	rig.menu_pressed.emit()
+	await process_frame
+	await process_frame
+	double_mr_trigger(rig,6000)
 	check(shell.phase == Shell.Phase.MR_SELECT and shell.scene_content == null
-		and is_same(shell.map_stage.output,frozen),"MR %s reopens the chooser on the same frozen map" % result)
+		and is_same(shell.map_stage.output,frozen),"MR %s menu exits back to the same frozen map chooser" % result)
 	var head_after := rig.origin.global_transform*tracker.get_pose(&"default").get_adjusted_transform()
 	var panel := shell.menu_panel.global_transform as Transform3D
 	var offset := panel.origin-head_after.origin
@@ -517,7 +584,7 @@ func check_mr_restart_panel(shell: Node, game: Node, won: bool) -> void:
 		"MR %s chooser keeps controller targeting aligned" % result)
 	if won:
 		check_panel_follow(shell,tracker,head_m,panel)
-	shell._close_mr_choice()
+	rig.menu_pressed.emit()
 	shell.menu_panel.queue_free()
 	shell.loading_panel.queue_free()
 	shell.menu_panel = null
@@ -596,9 +663,29 @@ func check_panel_follow(shell: Node, tracker: XRPositionalTracker, head_m: Trans
 		and offset.normalized().dot(-current.basis.z) > .9996,
 		"After turning and stepping, the MR picker settles back in front of the current gaze")
 	var hand := current*Vector3(2.,-2.,0.)
-	var key := landed*Shell.panel_point(Screen.MR_SCALE_BUTTON.get_center())
-	check(Screen.MR_SCALE_BUTTON.has_point(Shell.panel_ray(landed,hand,(key-hand).normalized())),
-		"Controller ray follows the moved MR picker, including its scale button")
+	var key := landed*Shell.panel_point(Screen.MR_RESCAN_BUTTON.get_center())
+	check(Screen.MR_RESCAN_BUTTON.has_point(Shell.panel_ray(landed,hand,(key-hand).normalized())),
+		"Controller ray follows the moved MR picker, including its rescan button")
+
+func check_swan_weapon_cycle(game: Node, rig: SwanControls) -> void:
+	var tracker := XRControllerTracker.new()
+	tracker.type = XRServer.TRACKER_CONTROLLER
+	tracker.name = &"right_hand"
+	tracker.hand = XRPositionalTracker.TRACKER_HAND_RIGHT
+	XRServer.add_tracker(tracker)
+	rig.active = true
+	game.weapon.rounds = 29
+	var passed := true
+	for kind in [Carbine.Kind.PISTOL,Carbine.Kind.GRENADE,Carbine.Kind.RIFLE]:
+		tracker.set_input(&"ax_button",true)
+		game._physics_process(1./60.)
+		passed = passed and game.weapon.kind == kind
+		game._physics_process(1./60.)
+		passed = passed and game.weapon.kind == kind
+		tracker.set_input(&"ax_button",false)
+	check(passed and game.weapon.rounds == 29 and game.stats.shots == 0,
+		"Native right A cycles rifle, pistol and grenade once per click, preserving ammo")
+	XRServer.remove_tracker(tracker)
 
 func check_xr_mesh(shell: Node, rig: SwanControls) -> void:
 	var input_path := OS.get_temp_dir().path_join("dsz-mesh-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
@@ -630,13 +717,90 @@ func check_xr_mesh(shell: Node, rig: SwanControls) -> void:
 	if success:
 		await check_sheltered_start(shell.scene_content,"XR MR imported mesh")
 
+func check_floor_reentry(shell: Node) -> void:
+	var rig: SwanControls = shell.controls
+	var original_origin := rig.origin.transform
+	var original_initial := rig.initial_placement
+	var original_camera := rig.camera.transform
+	var scene_id: int = shell.scene_content.get_instance_id()
+	var view_id: int = shell.menu_view.get_instance_id()
+	var head := XRPositionalTracker.new()
+	head.name = &"head"
+	head.type = XRServer.TRACKER_HEAD
+	XRServer.add_tracker(head)
+	head.set_pose(&"default",Transform3D(Basis.IDENTITY,Vector3(.4,1.68,-.5)),
+		Vector3.ZERO,Vector3.ZERO,XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	var right := XRControllerTracker.new()
+	right.name = &"right_hand"
+	right.type = XRServer.TRACKER_CONTROLLER
+	right.hand = XRPositionalTracker.TRACKER_HAND_RIGHT
+	XRServer.add_tracker(right)
+	right.set_pose(&"aim",Transform3D(Basis.IDENTITY,Vector3(.5,.58,-.3)),
+		Vector3.ZERO,Vector3.ZERO,XRPose.XR_TRACKING_CONFIDENCE_HIGH)
+	right.set_input("trigger",.9)
+	await process_frame
+	rig.initial_placement = SwanControls.initial_origin(rig.current_head_local_transform(),rig.physical_scale,.3)
+	rig.origin.transform = rig.initial_placement
+	check(shell.menu_ui.floor_calibration_available,"XR main menu offers floor recalibration")
+	for cycle in 2:
+		var base := rig.initial_placement
+		shell.menu_ui.move_pointer(Screen.FLOOR_CALIBRATION_BUTTON.get_center())
+		rig.sample_trigger(0.,100+cycle*1000)
+		rig.sample_trigger(.9,120+cycle*1000)
+		await process_frame
+		check(shell.phase == Shell.Phase.FLOOR_CALIBRATION and rig.floor_confirming and rig.hud.visible
+			and not shell.preview_window.visible and not shell.menu_music.playing
+			and not rig.pointer_enabled and not rig.active,
+			"Recalibration %d hides the menu and enters the existing floor grid and prompt" % cycle)
+		check(rig.origin.transform.is_equal_approx(base) and is_zero_approx(rig.floor_adjust_metres),
+			"Recalibration %d starts at the last confirmed floor" % cycle)
+		check(not rig.floor_trigger_armed,"The menu trigger held down cannot also confirm the floor")
+		var grid := rig.floor_grid
+		rig.begin_floor_confirmation()
+		shell.confirm_card()
+		check(rig.floor_grid == grid and rig.find_children("FloorConfirmationGrid","MeshInstance3D",false,false).size() == 1,
+			"Repeated entry cannot create duplicate floor grids")
+		if cycle == 0:
+			rig.right_button("by_button")
+			rig.snap_floor_to_hand()
+			check(absf(rig.floor_adjust_metres-.18)<.0001 and
+				absf(rig.origin.position.y-(base.origin.y-.18/rig.physical_scale))<.0001,
+				"Native tracked right hand raises the floor by 18 cm while B is held")
+			rig.sample_floor_trigger(0.)
+			rig.sample_floor_trigger(.9)
+			check(rig.floor_confirming,"A trigger cannot confirm while B is still adjusting the floor")
+			rig.right_button_released("by_button")
+		var accepted := rig.origin.transform
+		rig.sample_floor_trigger(0.)
+		rig.sample_floor_trigger(.9)
+		await process_frame
+		check(shell.phase == Shell.Phase.MENU and not rig.floor_confirming and rig.floor_grid == null
+			and not rig.hud.visible and shell.preview_window.visible and shell.menu_music.playing
+			and shell.menu_ui.page == Screen.Page.MODES and not rig.trigger_armed,
+			"Recalibration %d confirms back to the main menu and requires a fresh trigger release" % cycle)
+		check(rig.initial_placement.is_equal_approx(accepted)
+			and shell.scene_content.get_instance_id() == scene_id and shell.menu_view.get_instance_id() == view_id,
+			"Recalibration %d saves the new floor and resumes the same menu without rebuilding it" % cycle)
+	XRServer.remove_tracker(head)
+	XRServer.remove_tracker(right)
+	rig.initial_placement = original_initial
+	rig.origin.transform = original_origin
+	rig.camera.transform = original_camera
+	await process_frame
+
 func check_pc_mesh(scene: PackedScene, vr_start: Vector3, vr_ids: Array) -> void:
 	var shell := scene.instantiate()
 	root.add_child(shell)
-	if not await wait_for_phase(shell,Shell.Phase.MENU) or not await enter_pc_biome(shell,0,false):
+	if not await wait_for_phase(shell,Shell.Phase.MENU):
+		check(false,"Default desktop boot reaches the shared menu")
+		return
+	check(not shell.menu_ui.floor_calibration_available,
+		"Desktop menu omits headset floor recalibration without an XR rig")
+	if not await enter_pc_biome(shell,0,false):
 		check(false,"Default desktop boot and VR launch through shared menu")
 		return
 	var game: Node = shell.scene_content
+	finish_intro(game)
 	check(shell.controls == null and game.desktop.active and game.hero.position.distance_to(vr_start) < .04
 		and game.enemy_stream.active_ids == vr_ids,
 		"PC uses active keyboard controls and spawns the same VR mission and patrols as XR")
@@ -675,6 +839,7 @@ func check_pc_mesh(scene: PackedScene, vr_start: Vector3, vr_ids: Array) -> void
 		check(arena.mission_course() == expected_course,"Theme %d preserves the geometry-derived extraction route" % i)
 		check(await walk_course(game,expected_course),"PC MR theme %d: the scout walks to extraction through real collision" % i)
 		if i == 2:
+			finish_result(game)
 			var previous := game.get_instance_id()
 			var restart := InputEventKey.new()
 			restart.physical_keycode = KEY_F5
@@ -699,17 +864,18 @@ func enter_pc_biome(shell: Node, biome: int, scanned: bool) -> bool:
 	select_card(shell,Screen.BIOME_CARDS[biome])
 	return await wait_for_phase(shell,Shell.Phase.MISSION)
 
-func check_vst_environment(arena: Node, label: String) -> void:
-	var transparent := false
+func check_virtual_environment(arena: Node, label: String) -> void:
+	var sky_present := false
 	for child in arena.get_children():
 		if child is WorldEnvironment and child.environment != null:
 			var environment: Environment = child.environment
-			transparent = environment.background_mode == Environment.BG_COLOR and \
-				environment.background_color.a == 0. and environment.sky == null
+			sky_present = environment.background_mode == Environment.BG_SKY and environment.sky != null and \
+				environment.sky.sky_material != null
 			break
-	check(transparent,label+" has no skybox and leaves the background transparent for VST")
+	check(sky_present,label+" renders its complete virtual sky")
 
 func check_sheltered_start(game: Node, label: String) -> void:
+	finish_intro(game)
 	await physics_frame
 	var hero: OutpostActor = game.hero
 	var screen := game.arena.get_node_or_null("SpawnCoverFront") as MeshInstance3D
@@ -728,6 +894,26 @@ func check_sheltered_start(game: Node, label: String) -> void:
 			safe = false
 			break
 	check(blocked and safe,label+" shelter blocks a real sight ray and idle player stays undetected for six seconds")
+
+func finish_intro(game: Node) -> void:
+	var show: Node = game.presentation
+	if show==null or show.phase!=show.Phase.INTRO: return
+	check(not game.desktop.active and game.desktop.input_locked and game.elapsed==0.,
+		"Preset introduction keeps combat and clock paused")
+	show.set_process(false)
+	show.advance(show.INTRO_SECONDS)
+	show.advance(1.)
+	check(not show.busy() and not game.desktop.input_locked and game.desktop.camera.environment==show.saved_environment,
+		"Introduction restores the mission camera and releases input")
+
+func finish_result(game: Node) -> void:
+	var show: Node = game.presentation
+	if show==null or not show.busy(): return
+	check(not game.can_restart(),"Mission end blocks restart while fading")
+	show.set_process(false)
+	show.advance(1.)
+	show.advance(1.)
+	check(show.result_ready and game.can_restart(),"Two fades reveal the result before restart")
 
 func walk_course(game: Node, course: PackedVector3Array) -> bool:
 	var hero: OutpostActor = game.hero

@@ -16,6 +16,7 @@ const SPATIAL_PERMISSION := "com.picovr.permission.SPATIAL_DATA"
 const DEBUG_SCAN_START := "user://start-mr-preview"
 const MENU_PATH := "res://game/swan_menu_stage.tscn"
 const MISSION_PATH := "res://game/swan_mission.tscn"
+const MENU_MUSIC_PATH := "res://assets/audio/music/menu.wav"
 const CARD_PATHS := [
 	"res://assets/menu/vr.webp","res://assets/menu/mr.webp",
 	"res://assets/menu/desert_reference.webp",
@@ -30,7 +31,7 @@ const PANEL_TURN_DEADZONE := deg_to_rad(8.)
 const PANEL_TURN_SETTLE := deg_to_rad(.9)
 const PANEL_FOLLOW_TIME := .32
 
-enum Phase { LOADING, MENU, MISSION, MR_PREVIEW, MR_SELECT, MR_BUILD, MR_READY }
+enum Phase { LOADING, MENU, MISSION, MR_PREVIEW, MR_SELECT, MR_BUILD, MR_READY, FLOOR_CALIBRATION }
 enum Mode { PRESET, SCAN }
 var phase := Phase.LOADING
 var loading_now := false
@@ -72,10 +73,11 @@ var mr_generation := 0
 var preview_environment: Environment
 var mr_notice := ""
 var mr_notice_until := 0
-var mr_scale_text := str(SceneScale.DEFAULT)
+var menu_music := AudioStreamPlayer.new()
 
 func _ready() -> void:
 	LocalData.purge_legacy_release_data()
+	prepare_menu_music()
 	preview = not OS.has_feature("android")
 	if not preview or simulate_xr:
 		controls = SwanControls.new()
@@ -85,8 +87,8 @@ func _ready() -> void:
 		controls.menu_pressed.connect(open_menu)
 		controls.trigger_pressed.connect(confirm_card)
 		controls.restart_pressed.connect(restart_mission)
-		controls.map_requested.connect(build_scene_map)
 		controls.stage_advance_requested.connect(advance_mr_stage)
+		controls.floor_confirmed.connect(resume_from_floor_calibration)
 	if not preview:
 		if Engine.has_singleton("SwanMesh"):
 			live_mesh = Engine.get_singleton("SwanMesh")
@@ -135,6 +137,28 @@ func _ready() -> void:
 		load_phase.call_deferred(Phase.MENU)
 	else:
 		controls.floor_confirmed.connect(func(): load_phase.call_deferred(Phase.MENU),CONNECT_ONE_SHOT)
+
+func prepare_menu_music() -> void:
+	menu_music.name = "MenuMusic"
+	menu_music.bus = &"Music"
+	var imported := load(MENU_MUSIC_PATH) as AudioStreamWAV
+	var loop := imported.duplicate() as AudioStreamWAV
+	loop.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	loop.loop_begin = 0
+	loop.loop_end = roundi(loop.get_length()*loop.mix_rate)
+	menu_music.stream = loop
+	add_child(menu_music)
+
+static func phase_has_menu_music(value: Phase) -> bool:
+	return value in [Phase.MENU,Phase.MR_SELECT]
+
+func change_phase(value: Phase) -> void:
+	phase = value
+	var should_play := phase_has_menu_music(phase)
+	if should_play and not menu_music.playing:
+		menu_music.play()
+	elif not should_play and menu_music.playing:
+		menu_music.stop()
 
 func build_loading_ui() -> void:
 	loading_view = make_viewport(false)
@@ -276,15 +300,15 @@ func load_phase(target: Phase) -> void:
 	loading_failed = false
 	return_requested = false
 	entering_mr_preview = target == Phase.MR_PREVIEW
-	phase = Phase.LOADING
+	change_phase(Phase.LOADING)
 	if controls != null:
 		controls.set_gameplay(false,true)
+		controls.set_passthrough_enabled(true)
 	if previous in [Phase.MISSION,Phase.MR_READY] and is_instance_valid(scene_content):
+		if scene_content.presentation_active(): scene_content.presentation.cancel()
 		scene_content.desktop.deactivate()
 		scene_content.set_physics_process(false)
 		scene_content.set_process(false)
-		if scene_content.audio.music != null:
-			scene_content.audio.music.stream_paused = true
 	if not preview and controls.placed:
 		place_panels()
 	set_loading_visible(true)
@@ -363,9 +387,10 @@ func load_phase(target: Phase) -> void:
 		loading_now = false
 		load_phase.call_deferred(Phase.MENU)
 		return
-	phase = target
+	change_phase(target)
 	loading_now = false
 	if controls != null:
+		controls.set_passthrough_enabled(target != Phase.MISSION or selected_mode == Mode.SCAN)
 		controls.set_gameplay(phase == Phase.MISSION,false)
 	set_loading_visible(false)
 	if phase == Phase.MISSION:
@@ -433,7 +458,8 @@ func prepare_mr_preview() -> bool:
 
 func begin_mr_preview() -> void:
 	XRServer.clear_reference_frame()
-	mr_scale_text = str(SceneScale.DEFAULT)
+	mr_notice_until = 0
+	controls.set_physical_scale(SceneScale.DEFAULT)
 	controls.origin.transform = Transform3D.IDENTITY
 	mesh_preview = MeshPreview.new()
 	mesh_preview.name = "PicoSdkMeshPreview"
@@ -450,15 +476,13 @@ func begin_mr_preview() -> void:
 	map_stage = MapStage.new()
 	add_child(map_stage)
 	map_stage.configure(controls)
-	controls.map_capture_enabled = true
 	live_mesh.begin_current_scan()
 	live_mesh.set_enabled(true)
 	live_epoch = int(live_mesh.get_status().epoch)
 	live_revision = -1
-	phase = Phase.MR_PREVIEW
+	change_phase(Phase.MR_PREVIEW)
 	loading_now = false
 	controls.set_gameplay(false,false)
-	controls.map_capture_enabled = true
 	set_loading_visible(false)
 	controls.controller_guide.guide(false,Vector3.ZERO,Vector3.ZERO,false)
 	controls.hud.present(true)
@@ -498,13 +522,6 @@ func update_mr_preview() -> void:
 			and DirAccess.remove_absolute("user://advance-mr-stage") == OK:
 		advance_mr_stage()
 	if OS.is_debug_build() and phase == Phase.MR_SELECT:
-		var scale_path := "user://scale-mr"
-		if FileAccess.file_exists(scale_path):
-			var value := FileAccess.get_file_as_string(scale_path).strip_edges()
-			DirAccess.remove_absolute(scale_path)
-			if SceneScale.parse(value) > 0.:
-				menu_ui.mr_scale_text = value
-				menu_ui.queue_redraw()
 		for biome in 3:
 			var path := "user://select-mr-%d" % biome
 			if FileAccess.file_exists(path) and DirAccess.remove_absolute(path) == OK:
@@ -515,7 +532,7 @@ func update_mr_preview() -> void:
 	if phase == Phase.MISSION:
 		return
 	controls.stage_advance_enabled = phase == Phase.MR_READY or \
-		(phase == Phase.MR_PREVIEW and map_stage.state == MapStage.State.READY)
+		(phase == Phase.MR_PREVIEW and map_stage.state in [MapStage.State.EXPLORING,MapStage.State.READY])
 	if phase == Phase.MR_READY:
 		controls.hud.set_prompt("场景已就绪","双击右扳机 · 开始游戏")
 		return
@@ -528,29 +545,31 @@ func update_mr_preview() -> void:
 		hint = "双击右扳机 · 选择场景"
 	if Time.get_ticks_msec() < mr_notice_until:
 		title = mr_notice.get_slice("\n",0)
-		hint = "按右 A · 重新建图"
+		hint = "双击右扳机 · 重新选择场景"
 	controls.hud.set_prompt(title,hint)
 
 func build_scene_map() -> void:
-	if live_epoch < 0 or map_stage == null or not xr_tracking() \
-			or map_stage.state in [MapStage.State.BUILDING,MapStage.State.FAILED]:
+	if live_epoch < 0 or phase != Phase.MR_PREVIEW or not xr_tracking() \
+			or map_stage == null or map_stage.state != MapStage.State.EXPLORING:
 		return
 	var context: Dictionary = live_mesh.get_status().duplicate(true)
 	if int(context.epoch) != live_epoch or return_requested:
 		return
 	context["head_y"] = controls.current_head_local_transform().origin.y*controls.physical_scale
-	return_to_mr_map()
 	map_stage.request_build(live_mesh.get_snapshot(),context,LocalData.spatial_diagnostics_enabled())
+	controls.stage_advance_enabled = false
 
 func advance_mr_stage() -> void:
-	if live_epoch < 0 or not xr_tracking() or return_requested:
+	if live_epoch < 0 or map_stage == null or not xr_tracking() or return_requested:
 		return
-	if phase == Phase.MR_PREVIEW and map_stage.state == MapStage.State.READY:
-		open_mr_scene_choice()
+	if phase == Phase.MR_PREVIEW:
+		if map_stage.state == MapStage.State.EXPLORING:
+			build_scene_map()
+		elif map_stage.state == MapStage.State.READY:
+			open_mr_scene_choice()
 	elif phase == Phase.MR_READY and is_instance_valid(scene_content):
-		phase = Phase.MISSION
+		change_phase(Phase.MISSION)
 		controls.set_gameplay(true,false)
-		controls.map_capture_enabled = true
 		(scene_content.get_node("MRWayfinding") as MRWayfinding).begin_guide()
 		scene_content.launch_mission()
 		print("SWAN_MR_GAME_STARTED biome=",selected_biome," generation=",mr_generation)
@@ -562,18 +581,16 @@ func open_mr_scene_choice() -> void:
 	menu_ui.loading = false
 	menu_ui.mr_scene_choice = true
 	menu_ui.hell_mode=hell_mode
-	menu_ui.mr_scale_text = mr_scale_text
 	menu_ui.desktop_input = preview
 	for path: String in CARD_PATHS:
 		menu_ui.card_images.append(load(path) as Texture2D)
 	menu_view.add_child(menu_ui)
-	phase = Phase.MR_SELECT
+	change_phase(Phase.MR_SELECT)
 	if menu_panel != null:
 		(menu_panel.material_override as StandardMaterial3D).albedo_texture = menu_view.get_texture()
 		(menu_panel.material_override as StandardMaterial3D).render_priority = 120
 		place_panels()
 	controls.set_gameplay(false,false)
-	controls.map_capture_enabled = true
 	controls.hud.present(false)
 	set_loading_visible(false)
 	print("SWAN_MR_SCENE_CHOICE")
@@ -592,6 +609,7 @@ func return_to_mr_map() -> void:
 	mr_generation += 1
 	_close_mr_choice()
 	if is_instance_valid(scene_content):
+		if scene_content.presentation_active(): scene_content.presentation.cancel()
 		scene_content.set_process(false)
 		scene_content.set_physics_process(false)
 		scene_content.hide()
@@ -602,15 +620,15 @@ func return_to_mr_map() -> void:
 		(mesh_preview.get_child(0) as WorldEnvironment).environment = preview_environment
 		mesh_preview.show()
 	controls.set_physical_scale(SceneScale.DEFAULT)
-	phase = Phase.MR_PREVIEW
+	change_phase(Phase.MR_PREVIEW)
 	controls.set_gameplay(false,false)
-	controls.map_capture_enabled = true
 	controls.hud.present(true)
 	controls.controller_guide.guide(false,Vector3.ZERO,Vector3.ZERO,false)
 	if map_stage != null:
 		map_stage._set_indicator(false)
 		if is_instance_valid(map_stage.overlay):
 			map_stage.overlay.show()
+		controls.stage_advance_enabled = map_stage.state in [MapStage.State.EXPLORING,MapStage.State.READY]
 	set_loading_visible(false)
 
 func _mr_scene_progress(amount: float, title: String, generation: int) -> void:
@@ -620,20 +638,16 @@ func _mr_scene_progress(amount: float, title: String, generation: int) -> void:
 	map_stage.indicator.detail = title
 
 func prepare_mr_scene(biome: int) -> void:
-	if phase != Phase.MR_SELECT or map_stage.state != MapStage.State.READY or menu_ui.mr_scale_edit:
+	if phase != Phase.MR_SELECT or map_stage.state != MapStage.State.READY:
 		return
-	var physical_scale := SceneScale.parse(menu_ui.mr_scale_text)
-	if physical_scale <= 0.:
-		return
-	mr_scale_text = menu_ui.mr_scale_text
+	var physical_scale := SceneScale.DEFAULT
 	selected_biome = biome
 	mr_generation += 1
 	var generation := mr_generation
 	var map: Dictionary = map_stage.output
 	_close_mr_choice()
-	phase = Phase.MR_BUILD
+	change_phase(Phase.MR_BUILD)
 	controls.set_gameplay(false,true)
-	controls.map_capture_enabled = true
 	controls.controller_guide.guide(false,Vector3.ZERO,Vector3.ZERO,false)
 	map_stage.indicator.title = "正在生成场景......"
 	map_stage.indicator.failed = false
@@ -641,7 +655,7 @@ func prepare_mr_scene(biome: int) -> void:
 	_mr_scene_progress(.05,"收缩摆放范围并规划路线",generation)
 	set_loading_visible(false)
 	var builder := SceneBuilder.new()
-	var task := WorkerThreadPool.add_task(builder.run.bind(map,physical_scale))
+	var task := WorkerThreadPool.add_task(builder.run.bind(map))
 	while not WorkerThreadPool.is_task_completed(task):
 		await get_tree().process_frame
 	WorkerThreadPool.wait_for_task_completion(task)
@@ -693,9 +707,8 @@ func prepare_mr_scene(biome: int) -> void:
 	wayfinding.configure(controls,field.layout.start,field.layout.goal)
 	game.add_child(wayfinding)
 	game.show()
-	phase = Phase.MR_READY
+	change_phase(Phase.MR_READY)
 	controls.set_gameplay(false,false)
-	controls.map_capture_enabled = true
 	controls.stage_advance_enabled = true
 	map_stage._set_indicator(false)
 	var route_m := 0.
@@ -733,7 +746,7 @@ func prepare_mr_scene(biome: int) -> void:
 func _mr_scene_failed(message: String) -> void:
 	print("SWAN_MR_SCENE_FAILED ",message)
 	return_to_mr_map()
-	mr_notice = message+"\nA · 重算地图，或双击右扳机重选场景"
+	mr_notice = message
 	mr_notice_until = Time.get_ticks_msec()+6000
 
 func spatial_permission_received(permission: String, granted: bool) -> void:
@@ -762,7 +775,6 @@ func stop_live_mr() -> void:
 	if map_stage != null:
 		map_stage.stop()
 		map_stage = null
-	controls.map_capture_enabled = false
 	live_epoch = -1
 	live_revision = -1
 	if live_mesh != null:
@@ -795,7 +807,7 @@ func fail_loading(message: String) -> void:
 	if mr_failure or not preview:
 		stop_live_mr()
 		controls.set_gameplay(false,true)
-		phase = Phase.LOADING
+		change_phase(Phase.LOADING)
 		set_loading_visible(true)
 	loading_failed = true
 	loading_now = false
@@ -835,6 +847,7 @@ func prepare_menu(packed: PackedScene) -> void:
 	menu_ui = Screen.new()
 	menu_ui.loading = false
 	menu_ui.desktop_input = preview
+	menu_ui.floor_calibration_available = controls != null
 	menu_ui.mr_preview_only = headset_mr_preview_only()
 	menu_ui.page = menu_page
 	menu_ui.hell_mode=hell_mode
@@ -956,7 +969,10 @@ func confirm_card() -> void:
 		hell_mode=menu_ui.hell_mode
 		return
 	if phase == Phase.MR_SELECT:
-		if menu_ui.handle_scale_click():
+		if Screen.MR_RESCAN_BUTTON.has_point(menu_ui.pointer):
+			map_stage.resume_scan()
+			mr_notice_until = 0
+			return_to_mr_map()
 			return
 		for i in Screen.MR_BIOME_CARDS.size():
 			if Screen.MR_BIOME_CARDS[i].has_point(menu_ui.pointer):
@@ -966,6 +982,9 @@ func confirm_card() -> void:
 	if phase != Phase.MENU:
 		return
 	if menu_ui.page == Screen.Page.MODES:
+		if menu_ui.floor_calibration_available and Screen.FLOOR_CALIBRATION_BUTTON.has_point(menu_ui.pointer):
+			restart_floor_calibration()
+			return
 		if Screen.LEGAL_LINK.has_point(menu_ui.pointer):
 			menu_page = Screen.Page.LEGAL
 			menu_ui.page = menu_page
@@ -980,6 +999,27 @@ func confirm_card() -> void:
 		if selected >= 0:
 			selected_biome = selected
 			load_phase(Phase.MISSION)
+
+func restart_floor_calibration() -> void:
+	if phase != Phase.MENU or loading_now or controls == null or controls.floor_confirming:
+		return
+	change_phase(Phase.FLOOR_CALIBRATION)
+	set_loading_visible(false)
+	menu_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	menu_ui.move_pointer(Vector2(-1,-1))
+	controls.set_gameplay(false,false)
+	controls.set_passthrough_enabled(true)
+	controls.begin_floor_confirmation()
+
+func resume_from_floor_calibration() -> void:
+	if phase != Phase.FLOOR_CALIBRATION:
+		return
+	controls.set_gameplay(false,false)
+	menu_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	change_phase(Phase.MENU)
+	if not preview:
+		place_panels()
+	set_loading_visible(false)
 
 func spatial_notice_accepted() -> bool:
 	return LocalData.spatial_notice_accepted()
@@ -1022,15 +1062,25 @@ func open_menu() -> void:
 		return_requested = true
 
 func restart_mission() -> void:
-	if phase == Phase.MISSION and controls.stopped:
+	if phase!=Phase.MISSION or not is_instance_valid(scene_content): return
+	if scene_content.skip_intro(): return
+	if scene_content.can_restart() and (controls==null or controls.stopped):
 		if live_epoch >= 0:
+			var biome := selected_biome
 			return_to_mr_map()
 			open_mr_scene_choice()
+			var generation := mr_generation+1
+			await prepare_mr_scene(biome)
+			if mr_generation==generation and phase==Phase.MR_READY:
+				advance_mr_stage()
 		else:
 			load_phase(Phase.MISSION)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not preview:
+		return
+	if phase==Phase.MISSION and event is InputEventMouseButton and scene_content.restart_event(event):
+		if scene_content.can_restart(): restart_mission()
 		return
 	if phase in [Phase.MENU,Phase.MR_SELECT] and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 		menu_ui.move_pointer(window_pointer())
@@ -1039,7 +1089,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.physical_keycode == KEY_ESCAPE:
 			open_menu()
 		elif event.physical_keycode == KEY_F5 and phase == Phase.MISSION:
-			load_phase(Phase.MISSION)
+			if scene_content.can_restart(): load_phase(Phase.MISSION)
 		elif event.physical_keycode == KEY_F6:
 			if phase == Phase.MENU:
 				select_mode(Mode.SCAN)

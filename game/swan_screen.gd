@@ -11,16 +11,12 @@ const BIOME_CARDS := [
 	Rect2(928,510,296,184),
 ]
 const MR_BIOME_CARDS := [Rect2(112,286,296,184),Rect2(492,286,296,184),Rect2(872,286,296,184)]
-const MR_SCALE_BUTTON := Rect2(446,517,388,66)
+const MR_RESCAN_BUTTON := Rect2(480,515,320,64)
 const LEGAL_LINK := Rect2(932,678,274,34)
+const FLOOR_CALIBRATION_BUTTON := Rect2(572,734,292,48)
 const NOTICE_BACK := Rect2(704,681,218,66)
 const NOTICE_CONTINUE := Rect2(944,681,270,66)
 const LEGAL_BACK := Rect2(1000,708,214,48)
-const SCALE_APPLY := Rect2(385,491,235,67)
-const SCALE_CANCEL := Rect2(113,491,235,67)
-const SCALE_RESET := Rect2(113,391,235,63)
-const SCALE_KEYS := ["7","8","9","4","5","6","1","2","3",".","0","退格"]
-const SceneScale := preload("res://game/scene_scale.gd")
 const INK := Color("#121813")
 const TEXT := Color("#fff4db")
 const MUTED := Color("#c2c4b3")
@@ -32,7 +28,7 @@ func difficulty_rect(i: int) -> Rect2:
 	return Rect2(115+i*845,91,204,124) if mr_scene_choice else Rect2(36+i*202,526,182,166)
 
 func pick_difficulty() -> bool:
-	if loading or mr_scale_edit or (not mr_scene_choice and page not in [Page.PRESET_SCENES,Page.SCAN_SCENES]):
+	if loading or (not mr_scene_choice and page not in [Page.PRESET_SCENES,Page.SCAN_SCENES]):
 		return false
 	for i in 2:
 		if difficulty_rect(i).has_point(pointer):
@@ -59,12 +55,9 @@ enum Page { MODES, PRESET_SCENES, SCAN_SCENES, SCAN_NOTICE, LEGAL }
 var card_images: Array[Texture2D] = []
 var page := Page.MODES
 var desktop_input := false
+var floor_calibration_available := false
 var mr_preview_only := false
 var mr_scene_choice := false
-var mr_scale_text := str(SceneScale.DEFAULT)
-var mr_scale_edit := false
-var mr_scale_draft := ""
-var mr_scale_replace := false
 var loading := true
 var progress := 0.0
 var status := "正在启动"
@@ -174,7 +167,7 @@ func draw_legal() -> void:
 		HORIZONTAL_ALIGNMENT_LEFT,520,20,29,TEXT)
 	draw_string(UI_FONT,Vector2(688,160),"音乐与声音",HORIZONTAL_ALIGNMENT_LEFT,-1,25,TEXT)
 	draw_multiline_string(UI_FONT,Vector2(688,211),
-		"原创配乐《The Wire at Dawn》\n使用 GeneralUser GS 音色离线渲染\nS. Christian Collins · 允许音乐创作与分发\n\n守卫语音：vortexxian / Unvanquished 团队\nTremulous 团队 / Chris McCarthy\nCC BY-SA 4.0 与 CC BY-SA 2.5\n已进行单声道、裁切、淡入淡出与电平适配。",
+		"背景配乐：菜单 / 沙漠 / 雨林 / 雪山\n各自使用独立的 120 秒配乐\n尾部 20 秒留白后循环\n\n敌人语音：22 句英语战斗语音\n按发现、搜索、交火、受伤等状态播放\n中远距离版本混用并进行距离响度适配\n详细来源与授权记录见发布材料。",
 		HORIZONTAL_ALIGNMENT_LEFT,526,20,28,MUTED)
 	draw_string(UI_FONT,Vector2(688,495),"引擎与接口",HORIZONTAL_ALIGNMENT_LEFT,-1,20,GOLD)
 	draw_multiline_string(UI_FONT,Vector2(688,535),
@@ -185,19 +178,15 @@ func draw_legal() -> void:
 
 func draw_mr_scene_choice() -> void:
 	draw_rect(Rect2(Vector2.ZERO,SIZE),Color(.025,.04,.035,.91))
-	if mr_scale_edit:
-		draw_scale_editor()
-		draw_mr_pointer()
-		return
 	draw_string(UI_FONT,Vector2(0,160),"实景扫描地图 · 选择主题",HORIZONTAL_ALIGNMENT_CENTER,1280,40,TEXT)
 	draw_string(UI_FONT,Vector2(0,218),"使用当前平滑地图生成 · 摆放完成后双击右扳机开始",
 		HORIZONTAL_ALIGNMENT_CENTER,1280,22,MUTED)
 	for i in MR_BIOME_CARDS.size():
 		draw_biome_card(MR_BIOME_CARDS[i],card_images[i+2],i,["沙漠","雨林","雪山"][i],
 			["沙地 · 土房","植被 · 木制草棚","积雪 · 松树 · 石屋"][i])
-	mr_button(MR_SCALE_BUTTON,"场景比例  %s   ·   修改" % mr_scale_text)
+	page_button(MR_RESCAN_BUTTON,"重新扫描")
 	draw_difficulty()
-	draw_string(UI_FONT,Vector2(0,636),"右手射线指向 · 扳机选择    A · 重算地图",HORIZONTAL_ALIGNMENT_CENTER,1280,22,MUTED)
+	draw_string(UI_FONT,Vector2(0,636),"右手射线指向 · 扳机选择",HORIZONTAL_ALIGNMENT_CENTER,1280,22,MUTED)
 	draw_string(UI_FONT,Vector2(0,673),"左菜单键 · 返回地图",HORIZONTAL_ALIGNMENT_CENTER,1280,20,MUTED)
 	draw_mr_pointer()
 
@@ -205,73 +194,6 @@ func draw_mr_pointer() -> void:
 	if Rect2(Vector2.ZERO,SIZE).has_point(pointer):
 		draw_circle(pointer,8,INK,true,-1.,true)
 		draw_circle(pointer,5,TEXT,true,-1.,true)
-
-func mr_button(rect: Rect2, text: String, enabled := true) -> void:
-	var hovered := enabled and rect.has_point(pointer)
-	var color := GOLD if hovered else MUTED if enabled else Color("#686f64")
-	draw_rect(rect,Color("#414035") if hovered else Color("#202820"))
-	draw_rect(rect,color,false,2.)
-	draw_string(UI_FONT,rect.position+Vector2(0,rect.size.y*.5+8.),text,
-		HORIZONTAL_ALIGNMENT_CENTER,rect.size.x,24,TEXT if enabled else color)
-
-static func scale_key(index: int) -> Rect2:
-	@warning_ignore("integer_division")
-	return Rect2(700+index%3*152,225+(index/3)*86,134,70)
-
-func draw_scale_editor() -> void:
-	draw_string(UI_FONT,Vector2(113,165),"设定实景扫描比例",HORIZONTAL_ALIGNMENT_LEFT,-1,40,TEXT)
-	draw_rect(Rect2(113,225,507,105),Color("#202820"))
-	draw_string(UI_FONT,Vector2(140,294),mr_scale_draft if not mr_scale_draft.is_empty() else "—",
-		HORIZONTAL_ALIGNMENT_LEFT,-1,42,TEXT)
-	var valid_value := SceneScale.parse(mr_scale_draft) > 0.
-	var range_text := "%s–%s" % [SceneScale.MIN,SceneScale.MAX]
-	draw_string(UI_FONT,Vector2(113,368),"范围 %s · 默认 %s" % [range_text,SceneScale.DEFAULT] if valid_value
-		else "请输入 %s 之间的数值" % range_text,
-		HORIZONTAL_ALIGNMENT_LEFT,-1,23,MUTED if valid_value else GOLD)
-	mr_button(SCALE_RESET,"恢复默认 %s" % SceneScale.DEFAULT)
-	mr_button(SCALE_CANCEL,"取消")
-	mr_button(SCALE_APPLY,"应用",valid_value)
-	for i in SCALE_KEYS.size():
-		mr_button(scale_key(i),SCALE_KEYS[i])
-	draw_string(UI_FONT,Vector2(113,641),"比例越小，角色和街区在真实空间里越小。应用后再选场景。",
-		HORIZONTAL_ALIGNMENT_LEFT,-1,23,MUTED)
-
-func handle_scale_click() -> bool:
-	if not mr_scale_edit:
-		if not MR_SCALE_BUTTON.has_point(pointer):
-			return false
-		mr_scale_edit = true
-		mr_scale_draft = mr_scale_text
-		mr_scale_replace = true
-	elif SCALE_CANCEL.has_point(pointer):
-		mr_scale_edit = false
-	elif SCALE_APPLY.has_point(pointer):
-		var value := SceneScale.parse(mr_scale_draft)
-		if value > 0.:
-			mr_scale_text = mr_scale_draft
-			mr_scale_edit = false
-	elif SCALE_RESET.has_point(pointer):
-		mr_scale_draft = str(SceneScale.DEFAULT)
-		mr_scale_replace = true
-	else:
-		for i in SCALE_KEYS.size():
-			if not scale_key(i).has_point(pointer):
-				continue
-			var key: String = SCALE_KEYS[i]
-			if key == "退格":
-				mr_scale_draft = mr_scale_draft.left(-1)
-				mr_scale_replace = false
-			else:
-				if mr_scale_replace:
-					mr_scale_draft = ""
-					mr_scale_replace = false
-				if key == "." and mr_scale_draft.is_empty():
-					mr_scale_draft = "0"
-				if mr_scale_draft.length() < 10 and (key != "." or not mr_scale_draft.contains(".")):
-					mr_scale_draft += key
-			break
-	queue_redraw()
-	return true
 
 func draw_loading() -> void:
 	var center := Vector2(640,351)
@@ -299,11 +221,13 @@ func draw_menu() -> void:
 	draw_string(UI_FONT,Vector2(39,784),"多环境任务系统 · 待命",HORIZONTAL_ALIGNMENT_LEFT,-1,17,MUTED)
 	if page == Page.MODES:
 		draw_string(UI_FONT,Vector2(930,82),"选择地图来源",HORIZONTAL_ALIGNMENT_LEFT,-1,25,TEXT)
+		if floor_calibration_available:
+			page_button(FLOOR_CALIBRATION_BUTTON,"重新校准地面")
 	else:
 		var mode := "实景扫描地图" if page == Page.SCAN_SCENES else "预设关卡地图"
 		draw_string(UI_FONT,Vector2(930,82),mode+"  /  选择主题",HORIZONTAL_ALIGNMENT_LEFT,-1,25,TEXT)
 	if page == Page.MODES and card_images.size() >= 2:
-		draw_card(PRESET_CARD,card_images[0],0,"预设关卡地图","固定三章 · VST 透视  →")
+		draw_card(PRESET_CARD,card_images[0],0,"预设关卡地图","固定三章 · 完整虚拟场景  →")
 		draw_card(SCAN_CARD,card_images[1],1,"实景扫描地图",
 			"扫描建图 · 实景透视  →" if mr_preview_only else "扫描地形 · 自适应生成  →")
 		var legal_hover := LEGAL_LINK.has_point(pointer)
@@ -317,9 +241,6 @@ func draw_menu() -> void:
 		for i in BIOME_CARDS.size():
 			draw_biome_card(BIOME_CARDS[i],card_images[i+2],i,["沙漠","丛林","雪山"][i],descriptions[i])
 		draw_difficulty()
-	draw_string(UI_FONT,Vector2(934,717),"鼠标指向 · 左键确认" if desktop_input else "右手射线指向 · 扳机确认",HORIZONTAL_ALIGNMENT_LEFT,-1,18,MUTED)
-	if page != Page.MODES:
-		draw_string(UI_FONT,Vector2(934,753),"Esc · 返回地图选择" if desktop_input else "左菜单键 · 返回地图选择",HORIZONTAL_ALIGNMENT_LEFT,-1,18,MUTED)
 	if Rect2(Vector2.ZERO,Vector2(SIZE)).has_point(pointer):
 		draw_circle(pointer,8,INK,true,-1.,true)
 		draw_circle(pointer,5,TEXT,true,-1.,true)

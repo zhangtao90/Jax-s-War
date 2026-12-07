@@ -5,17 +5,17 @@ app:
   description: |
     Jax's War 是一款面向 PICO 空间设备的混合现实战术射击游戏。
     玩家控制兔侦察员穿越守卫据点并抵达撤离区。
-    预设关卡地图提供沙漠、丛林和雪山三张固定战区，以 VST 作为真实空间背景。
+    预设关卡地图提供沙漠、丛林和雪山三张固定战区。
     实景扫描地图在本机读取房间网格，生成地形、街区、楼梯和撤离路线。
-    支持简单/地狱难度、手柄瞄准射击、换弹、蹲伏、冲刺和动态守卫。
+    支持简单/地狱难度、三类武器、手柄操作和动态守卫。
     正常游玩不保存真实空间网格或详细输入日志。
   category: game
   tags: ["REQUIRED_CREATOR_SELECT_PLATFORM_TAG"]
 version:
-  name: "1.0.0"
+  name: "1.0.1"
   notes: |
-    首个公开版本：预设关卡与实景扫描地图、三种环境主题、简单/地狱难度、
-    动态守卫、手柄射击与完整撤离流程；包含首次空间权限用途说明和隐私与鸣谢页。
+    更新应用图标、菜单和发布展示素材；统一 Swan 空间音效距离基准，
+    并重新平衡主角与敌人的脚步声。
 build:
   repo_url: "https://github.com/zhangtao90/Jax-s-War"
   repo_visibility: public
@@ -29,4 +29,4 @@ distribution:
   mode: external_apk
   releases_url: "https://github.com/zhangtao90/Jax-s-War/releases"
   apk_url: "FILL_AFTER_SIGNED_RELEASE_UPLOAD"
-  note: "Godot 作品展示；正式签名 APK 由 GitHub Release 提供，不使用 Vibe Lab 云端构建或代签。"
+  note: "Godot 作品展示；正式签名 APK 由 GitHub Release 提供。"

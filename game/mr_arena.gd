@@ -25,6 +25,7 @@ var prepare_error := ""
 var cancelled := Callable()
 var terrain_material: ShaderMaterial
 var district_material: ShaderMaterial
+var encounters: RefCounted
 
 func _aborted() -> bool:
 	if cancelled.is_valid() and cancelled.call():
@@ -126,11 +127,12 @@ func _prepare_theme() -> void:
 	district_material = terrain_material.duplicate()
 	district_material.set_shader_parameter("soil",colors[0].lightened(.13))
 	district_material.set_shader_parameter("accent",colors[1].lightened(.10))
-	if live_tracking_space:
-		for child in get_children():
-			if child is WorldEnvironment:
-				child.environment.background_mode = Environment.BG_COLOR
-				child.environment.background_color = Color(0,0,0,0)
+	for child in get_children():
+		if child is WorldEnvironment:
+			child.environment.background_mode = Environment.BG_COLOR
+			child.environment.background_color = Color(0,0,0,0)
+			child.environment.sky = null
+			if live_tracking_space:
 				child.environment.fog_enabled = false
 
 func prepare(progress := Callable()) -> void:
@@ -251,6 +253,10 @@ func prepare(progress := Callable()) -> void:
 		course.append(link.b)
 		if not _validate_course(course): return
 	if not _validate_gate():
+		return
+	encounters = preload("res://game/mr_encounters.gd").new()
+	if not encounters.build(self):
+		prepare_error = encounters.error
 		return
 	_draw_course_markers()
 	await setup_cover(progress.is_valid())
@@ -810,6 +816,8 @@ func _blocked_course(reason: String, point: Vector3) -> bool:
 	return false
 
 func patrol_routes() -> Array[PackedVector3Array]:
+	if encounters != null:
+		return encounters.routes
 	var paths := super.patrol_routes()
 	var measured := layout.terrain.physical_scale > 0.
 	var local: Array[Vector2] = [Vector2(-1.5,0),Vector2(0,-1.5),Vector2(1.5,0),Vector2(0,1.5)]

@@ -2,31 +2,15 @@ extends RefCounted
 ## Visual-only scenery outside the physical 50 m tile. The first ring uses
 ## the exact samples of the 64-cell visible floor so the shared edge seals.
 
-const FADE_START := 25.0
-const FADE_END := 53.0
-
-static func opacity(at: Vector2) -> float:
-	return 1.0-smoothstep(FADE_START,FADE_END,maxf(absf(at.x),absf(at.y)))
-
-static func faded(color: Color, at: Vector2) -> Color:
-	color.a = opacity(at)
-	return color
-
-static func faded_material(source: StandardMaterial3D) -> StandardMaterial3D:
+static func terrain_material(source: StandardMaterial3D) -> StandardMaterial3D:
 	var material := source.duplicate() as StandardMaterial3D
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 	material.vertex_color_use_as_albedo = true
 	return material
 
 static func water(snow: bool) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://game/biome_water.gdshader")
-	mat.set_shader_parameter("glacial",snow)
-	return mat
-
-static func horizon_water(snow: bool) -> ShaderMaterial:
-	var mat := ShaderMaterial.new()
-	mat.shader = preload("res://game/biome_horizon_water.gdshader")
 	mat.set_shader_parameter("glacial",snow)
 	return mat
 
@@ -81,7 +65,7 @@ static func build(arena: Node3D, snow: bool) -> void:
 				var mud := 1.-smoothstep(-.5,.65,y)
 				var green := Color("#315942").lerp(Color("#68804b"),clampf(.43+noise,0.,1.))
 				tint = tint.lerp(green.lerp(Color("#77694d"),mud*.9),smoothstep(0.,5.,out))
-			st.set_color(faded(tint,p))
+			st.set_color(tint)
 			st.set_uv(p*.24)
 			st.add_vertex(Vector3(p.x,y,p.y))
 		if row>0:
@@ -102,7 +86,7 @@ static func build(arena: Node3D, snow: bool) -> void:
 	st.generate_tangents()
 	# Reuse the actual inner tile's albedo, texture scale and vertex-color
 	# convention. A white material makes the wetland rim a bright square.
-	var mat := faded_material(arena.floor_material as StandardMaterial3D)
+	var mat := terrain_material(arena.floor_material as StandardMaterial3D)
 	var ground := MeshInstance3D.new()
 	ground.name = "MountainCirque" if snow else "Floodplain"
 	ground.mesh = st.commit()
@@ -128,6 +112,6 @@ static func build(arena: Node3D, snow: bool) -> void:
 	var pool := MeshInstance3D.new()
 	pool.name = "GlacialTarn" if snow else "WetlandWater"
 	pool.mesh = st.commit()
-	pool.material_override = horizon_water(snow)
+	pool.material_override = water(snow)
 	pool.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	decor.add_child(pool)

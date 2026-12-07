@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/zhangtao90/Jax-s-War",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "engine": "Godot 4.6.3",
   "godot_cpp": {
     "url": "https://github.com/godotengine/godot-cpp.git",

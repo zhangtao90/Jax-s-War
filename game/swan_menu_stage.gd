@@ -1,7 +1,9 @@
 extends Node3D
 ## This small set renders live into a fixed camera, independently of the XR rig.
 
-var scout: OutpostActor
+const Scout := preload("res://game/high_detail_scout.gd")
+const CAMERA_POSITION := Vector3(.1,1.6,-4.75)
+var scout: Scout
 var clock := 0.0
 var sand := StandardMaterial3D.new()
 var clay := StandardMaterial3D.new()
@@ -70,28 +72,20 @@ func build_set() -> void:
 	camera.near = .05
 	camera.far = 110.
 	add_child(camera)
-	camera.look_at_from_position(Vector3(.1,1.6,-4.75),Vector3(0,1.08,.40))
+	camera.look_at_from_position(CAMERA_POSITION,Vector3(0,.98,.40))
 	camera.make_current()
 
 func build_scout() -> void:
-	scout = OutpostActor.new()
+	scout = Scout.new()
 	scout.position = Vector3(1.07,0,0)
-	scout.rotation.y = -.39
+	scout.rotation.y = Scout.reference_yaw(CAMERA_POSITION-scout.position)
 	add_child(scout)
 
 func _process(delta: float) -> void:
 	if scout == null:
 		return
 	clock = fposmod(clock+delta,11.7)
-	var inspect_rifle := clock >= 2.9 and clock < 5.15
-	var look_around := clock >= 5.15 and clock < 10.1
-	scout.play(&"scan" if look_around else &"idle")
-	scout.tick_pose(delta)
-	if inspect_rifle:
-		scout.pose_reload((clock-2.9)/2.25)
-	else:
-		var sweep := sin(clock*1.75)*.23 if look_around else .04*sin(clock*1.1)
-		scout.pose_barrel(Basis(Vector3.UP,scout.rotation.y+sweep)*Vector3(0,-.11,-1).normalized())
+	scout.menu_pose(clock)
 
 func box(at: Vector3, extent: Vector3, material: Material) -> MeshInstance3D:
 	var instance := MeshInstance3D.new()

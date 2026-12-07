@@ -53,12 +53,38 @@ func route(snapshot: Terrain) -> PackedVector3Array:
 		var component := _sweep(id,true)
 		if component.size() <= best_size:
 			continue
-		var ends := _sweep(component[-1],false)
-		var nodes := PackedInt32Array([ends[-1]])
-		while nodes[-1] != ends[0]:
-			nodes.append(parent[nodes[-1]])
-		if _point(nodes[0]).distance_to(_point(nodes[-1])) < 4.0:
+		# A graph diameter can end on opposite sides of a thin U-shaped wall.
+		# Choose spatial extremes in the same connected component instead.
+		var candidates := PackedInt32Array()
+		for direction in 16:
+			var axis := Vector2.from_angle(TAU*direction/16.)
+			var furthest := -INF
+			var chosen := -1
+			for cell in component:
+				var p := _point(cell)
+				var projection := p.dot(axis)
+				if projection > furthest and terrain.can_walk(Rect2(p-Vector2.ONE*2.5,Vector2.ONE*5.)):
+					furthest = projection
+					chosen = cell
+			if chosen >= 0 and not candidates.has(chosen):
+				candidates.append(chosen)
+		var first := -1
+		var last := -1
+		var separation := 0.
+		for a in candidates:
+			for b in candidates:
+				var gap := _point(a).distance_squared_to(_point(b))
+				if gap > separation:
+					separation = gap
+					first = a
+					last = b
+		if first < 0 or separation < 14.*14.:
 			continue
+		_sweep(first,false)
+		var nodes := PackedInt32Array([last])
+		while nodes[-1] != first:
+			nodes.append(parent[nodes[-1]])
+		nodes.reverse()
 		best_size = component.size()
 		best = _simplify(nodes)
 	return best

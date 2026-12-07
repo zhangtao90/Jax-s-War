@@ -131,8 +131,8 @@ static func add_biome_lighting(parent: Node3D, theme: Kind) -> void:
 		env.ambient_light_color = Color("#b9cad8")
 		env.fog_light_color = Color("#c7d2da")
 		env.fog_density = .0042
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0,0,0,0)
+	env.background_mode = Environment.BG_SKY
+	env.sky = preload("res://game/virtual_sky.gd").build(1 if theme == Kind.JUNGLE else 2)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_energy = .74
 	env.ambient_light_sky_contribution = 0.

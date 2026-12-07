@@ -7,10 +7,7 @@ import zipfile
 
 root = pathlib.Path(__file__).resolve().parents[1]
 build = root / "android/build"
-templates = pathlib.Path(os.environ.get(
-    "GODOT_EXPORT_TEMPLATES_DIR",
-    str(pathlib.Path.home() / ".local/share/godot/export_templates/4.6.3.stable"),
-))
+templates = pathlib.Path.home() / ".local/share/godot/export_templates/4.6.3.stable"
 if not (build / "build.gradle").is_file():
     build.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(templates / "android_source.zip") as source:

@@ -185,14 +185,20 @@ func _select(message: String) -> void:
 	busy = false
 
 func _unhandled_input(event: InputEvent) -> void:
-	if busy or not is_instance_valid(game) or not (event is InputEventKey and event.pressed and not event.echo):
+	if busy or not is_instance_valid(game):
 		return
-	if event.physical_keycode == KEY_F6:
-		_start_loading()
-		last_layout = null
-		_select("选择另一份地形网格，重新生成任务。")
-	elif event.physical_keycode == KEY_F5:
+	if game.restart_event(event):
+		if not game.can_restart(): return
 		_start_loading()
 		_progress(.44,"重新加载同一地形任务")
 		await get_tree().process_frame
 		await _enter_mission()
+		return
+	if not (event is InputEventKey and event.pressed and not event.echo): return
+	if event.physical_keycode == KEY_F6:
+		_start_loading()
+		last_layout = null
+		_select("选择另一份地形网格，重新生成任务。")
+	elif event.physical_keycode == KEY_ESCAPE and game.mission!=game.Mission.ACTIVE:
+		_start_loading()
+		get_tree().change_scene_to_file("res://game/swan.tscn")

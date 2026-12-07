@@ -156,7 +156,7 @@ func _read_triangles(snapshot: Array) -> bool:
 			if (face[1]-face[0]).cross(face[2]-face[0]).length_squared() > 1.e-12:
 				triangles.append(face)
 	if triangles.is_empty():
-		error = "还没有可用网格，请继续探索后按 A 重试"
+		error = "还没有可用网格，请继续探索后双击右扳机重试"
 		return false
 	return true
 
@@ -224,7 +224,7 @@ func _find_floor(context: Dictionary) -> bool:
 		floor_evidence["source"] = "mesh_with_sdk_support" if corroborated else "mesh_area_and_levels"
 		break
 	if floor_evidence.is_empty():
-		error = "未找到可靠地面，请向下扫描更多地面后按 A 重试"
+		error = "未找到可靠地面，请向下扫描更多地面后双击右扳机重试"
 		return false
 	return true
 

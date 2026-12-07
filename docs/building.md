@@ -42,9 +42,9 @@ SWAN_BUILD_MODE=release bash tools/build_swan.sh
 
 默认输出 `builds/swan/jaxs-war-swan.apk`。可用 Android SDK 的 `apksigner verify --verbose` 验证签名。
 
-未设置三个签名变量时，release 构建输出 `jaxs-war-release-unsigned.apk`，仅作中间产物；它不能直接安装，也不能作为 GitHub Release 下载包。Godot 项目的外部 APK 不由 Vibe Lab 代签。
+未设置三个签名变量时，release 构建输出 `jaxs-war-vibelab-unsigned.apk`，仅作中间产物；它不能直接安装，也不能作为 GitHub Release 下载包。Godot 项目的外部 APK 不由 Vibe Lab 代签。
 
-包名为 `com.swanvibe.dustoutpost`，版本 `1.0.0`，minSdk 29、targetSdk 36、仅 arm64-v8a。不同签名的旧 debug 包不能直接升级为正式包；首次切换签名时，需要自行卸载旧测试包后安装，卸载会清除应用本地设置。
+包名为 `com.swanvibe.dustoutpost`，版本 `1.0.1`，minSdk 29、targetSdk 36、仅 arm64-v8a。不同签名的旧 debug 包不能直接升级为正式包；首次切换签名时，需要自行卸载旧测试包后安装，卸载会清除应用本地设置。
 
 ## 指定设备安装
 

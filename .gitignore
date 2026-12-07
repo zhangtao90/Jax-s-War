@@ -11,3 +11,8 @@ __pycache__/
 .env.*
 !.env.example
 local.properties
+
+# Textures embedded in the high-detail GLB; Godot regenerates these on import.
+/assets/actors/scout_high_Color_*
+/assets/actors/scout_high_NormalGL_*
+/assets/actors/scout_high_ORM_*

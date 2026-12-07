@@ -5,12 +5,9 @@ const Scale := preload("res://game/scene_scale.gd")
 var layout: Layout
 var error := ""
 
-func run(data: Dictionary, physical_scale := Scale.DEFAULT) -> void:
-	if not Scale.valid(physical_scale):
-		error = "比例必须在 %s 至 %s 之间。" % [Scale.MIN,Scale.MAX]
-		return
+func run(data: Dictionary) -> void:
 	var terrain := Terrain.new()
-	if not terrain.ingest_map(data,physical_scale):
+	if not terrain.ingest_map(data,Scale.DEFAULT):
 		error = terrain.error
 		return
 	var candidate := Layout.new()

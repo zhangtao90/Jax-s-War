@@ -1,19 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-godot_bin="${GODOT_BIN:-$(command -v godot4 || command -v godot || true)}"
-toolchain_dir="${SWAN_TOOLCHAIN_DIR:-$root_dir/.toolchain}"
-if [[ -z "$godot_bin" || ! -x "$godot_bin" ]]; then
-    echo "Set GODOT_BIN to the Godot 4.6.3 executable." >&2
-    exit 2
-fi
-export JAVA_HOME="${JAVA_HOME:?Set JAVA_HOME to JDK 17.}"
-export ANDROID_HOME="${ANDROID_HOME:?Set ANDROID_HOME to your Android SDK.}"
-if [[ ! -x "$JAVA_HOME/bin/java" || ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ||
-        ! -d "$ANDROID_HOME/ndk/29.0.14206865" ]]; then
-    echo "JDK or Android SDK packages are missing; see docs/building.md." >&2
-    exit 2
-fi
+godot_bin="${GODOT_BIN:-$HOME/.local/bin/godot}"
+toolchain_dir="${SWAN_TOOLCHAIN_DIR:-$root_dir/../swan_vibe_app/.swan}"
+export JAVA_HOME="${JAVA_HOME:-$toolchain_dir/toolchains/jdk}"
+export ANDROID_HOME="${ANDROID_HOME:-$toolchain_dir/android-sdk}"
 export GRADLE_USER_HOME="${GRADLE_USER_HOME:-$toolchain_dir/cache/gradle}"
 export SWAN_BUILD=1
 output_dir="$root_dir/builds/swan"
@@ -29,13 +20,13 @@ case "$build_mode" in
         done
         if [[ "$signing_values" -eq 0 ]]; then
             export_preset="Swan VibeLab"
-            output_apk="${SWAN_APK_OUTPUT:-$output_dir/jaxs-war-release-unsigned.apk}"
-            echo "Building unsigned intermediate APK. Sign it before external distribution."
+            output_apk="${SWAN_APK_OUTPUT:-$output_dir/jaxs-war-vibelab-unsigned.apk}"
+            echo "Building unsigned release APK; Vibe Lab applies the distribution signature."
         elif [[ "$signing_values" -eq 3 && -f "$GODOT_ANDROID_KEYSTORE_RELEASE_PATH" ]]; then
             export_preset="Swan"
             output_apk="${SWAN_APK_OUTPUT:-$output_dir/jaxs-war-swan.apk}"
         else
-            echo "Set all three release keystore variables, or unset them for an unsigned intermediate." >&2
+            echo "Set all release keystore variables with an existing file, or unset all three for Vibe Lab." >&2
             exit 2
         fi
         ;;
@@ -58,15 +49,7 @@ for directory in build-tools platforms cmdline-tools licenses ndk cmake; do
         ln -sfn "$ANDROID_HOME/$directory" "$sdk_view/$directory"
     fi
 done
-adb_bin="${ADB_BIN:-$(command -v adb || true)}"
-if [[ -z "$adb_bin" ]]; then
-    adb_bin="$ANDROID_HOME/platform-tools/adb"
-fi
-if [[ ! -x "$adb_bin" ]]; then
-    echo "Install Android platform-tools or set ADB_BIN." >&2
-    exit 2
-fi
-ln -sfn "$adb_bin" "$sdk_view/platform-tools/adb"
+ln -sfn /usr/bin/adb "$sdk_view/platform-tools/adb"
 export ANDROID_HOME="$sdk_view"
 export PATH="$JAVA_HOME/bin:/usr/bin:$PATH"
 bash "$root_dir/tools/build_swan_mesh.sh"
@@ -80,10 +63,7 @@ fi
     cat "$output_dir/actor-skins.log"
     exit 1
 }
-"$godot_bin" --headless --path "$root_dir" "$export_flag" "$export_preset" "$output_apk" > "$output_dir/build-$build_mode.log" 2>&1 || {
-    cat "$output_dir/build-$build_mode.log"
-    exit 1
-}
+"$godot_bin" --headless --path "$root_dir" "$export_flag" "$export_preset" "$output_apk" > "$output_dir/build-$build_mode.log" 2>&1
 if rg -q 'SCRIPT ERROR|Export failed' "$output_dir/build-$build_mode.log"; then
     cat "$output_dir/build-$build_mode.log"
     exit 1
